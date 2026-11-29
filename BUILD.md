@@ -92,8 +92,8 @@ Suba a versão em `CRM-LIKE_conference/desbravador-conferencia/manifest.json`,
 gere um commit e publique uma tag correspondente:
 
 ```powershell
-git tag v2.1.7
-git push origin v2.1.7
+git tag v2.2.0
+git push origin v2.2.0
 ```
 
 O workflow `.github/workflows/release.yml` compila o instalador em Windows,

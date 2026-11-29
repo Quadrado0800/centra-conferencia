@@ -16,6 +16,12 @@ import json
 import pythoncom
 import base64
 
+try:
+    from checkout_order import sort_checkout_pdf
+except Exception as _checkout_order_err:
+    sort_checkout_pdf = None
+    print("[checkout-order] módulo indisponível:", _checkout_order_err)
+
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else RESOURCE_DIR
 SUMATRA_PATH = RESOURCE_DIR / "tools" / "SumatraPDF.exe"
@@ -433,65 +439,72 @@ def detectar_andares_governanca():
 
     return [1, 2, 3, 4]
 
-def imprimir_relatorio_governanca():
-    """
-    Imprime:
+def _ler_dias_entre_trocas():
+    """Lê o parâmetro comum aos dois relatórios de governança."""
+    body = request.get_json(silent=True) or {}
+    try:
+        dias = int(body.get("dias_entre_trocas", 2))
+    except (TypeError, ValueError):
+        dias = 2
+    return max(0, dias)
 
-    1. Relatório de todos os andares
-    2. Relatório individual de cada andar
-    """
 
+def _limpar_arquivos_governanca(arquivos):
+    for arquivo in arquivos:
+        if arquivo.exists():
+            try:
+                time.sleep(PRINT_HOLD_SECONDS)
+                arquivo.unlink()
+            except OSError:
+                pass
+
+
+def _preparar_governanca():
+    """Sessão, andares e dias entre trocas usados pelos dois botões."""
     if not _desbravador_cookies:
         raise RuntimeError("Sessão não conectada.")
 
-    body = request.get_json(silent=True) or {}
-
-    dias_entre_trocas = int(
-        body.get("dias_entre_trocas", 2)
-    )
-
-    if dias_entre_trocas < 0:
-        dias_entre_trocas = 0
-
+    dias_entre_trocas = _ler_dias_entre_trocas()
     session = build_session()
+    andares = detectar_andares_governanca()
+
+    print(f"[governança] Andares detectados: {andares}")
+    return session, andares, dias_entre_trocas
+
+
+def imprimir_relatorio_governanca():
+    """Imprime apenas o relatório geral (todos os andares)."""
+    session, andares, dias_entre_trocas = _preparar_governanca()
 
     arquivos = []
-    impressos = []
-
     try:
-
-        # Detecta a estrutura da pousada
-        andares = detectar_andares_governanca()
-
-        print(f"[governança] Andares detectados: {andares}")
-
-        # ----------------------------------------------------
-        # 1. TODOS OS ANDARES
-        # ----------------------------------------------------
-
-        pdf_todos = baixar_relatorio_governanca(
+        pdf = baixar_relatorio_governanca(
             session,
             andares,
             dias_entre_trocas
         )
+        arquivos.append(pdf)
+        imprimir_pdf(pdf)
 
-        arquivos.append(pdf_todos)
+        return {
+            "ok": True,
+            "relatorio": "governanca",
+            "andares": andares,
+            "impressos": ["Governança - Todos os andares"]
+        }
+    finally:
+        _limpar_arquivos_governanca(arquivos)
 
-        imprimir_pdf(pdf_todos)
 
-        impressos.append(
-            "Governança - Todos os andares"
-        )
+def imprimir_relatorio_camareiras():
+    """Imprime um relatório individual por andar (camareiras)."""
+    session, andares, dias_entre_trocas = _preparar_governanca()
 
-        # ----------------------------------------------------
-        # 2. CADA ANDAR INDIVIDUALMENTE
-        # ----------------------------------------------------
-
+    arquivos = []
+    impressos = []
+    try:
         for andar in andares:
-
-            print(
-                f"[governança] Imprimindo andar {andar}..."
-            )
+            print(f"[camareiras] Imprimindo andar {andar}...")
 
             pdf = baixar_relatorio_governanca(
                 session,
@@ -500,33 +513,17 @@ def imprimir_relatorio_governanca():
             )
 
             arquivos.append(pdf)
-
             imprimir_pdf(pdf)
-
-            impressos.append(
-                f"Governança - Andar {andar}"
-            )
+            impressos.append(f"Camareiras - Andar {andar}")
 
         return {
             "ok": True,
-            "relatorio": "governanca",
+            "relatorio": "camareiras",
             "andares": andares,
             "impressos": impressos
         }
-
     finally:
-
-        for arquivo in arquivos:
-
-            if arquivo.exists():
-
-                try:
-                    time.sleep(PRINT_HOLD_SECONDS)
-                    arquivo.unlink()
-
-                except OSError:
-                    pass
-
+        _limpar_arquivos_governanca(arquivos)
 
 
 def get_reservas(session):
@@ -976,6 +973,168 @@ def imprimir_lote():
     except Exception as e:
         return jsonify(ok=False,error=str(e)),500
 
+
+@app.post("/api/imprimir-informativos")
+def imprimir_informativos():
+    """Imprime apenas os informativos das UHs indicadas.
+
+    Usado pelo bloco "Informativos separados" da Central de Impressões.
+    Aceita {"uhs": "101, 102"} ou {"uhs": ["101", "102"]} e imprime um
+    informativo por UH, com as mesmas regras de `obter_informativo`
+    (procura pelo número do quarto; sem confirmação nem ficha).
+    Não exige sessão do Desbravador: os informativos são ficheiros locais.
+    """
+    body = request.get_json(silent=True) or {}
+    uhs = body.get("uhs")
+    if isinstance(uhs, str):
+        uhs = re.split(r"[,;\s]+", uhs)
+    if not isinstance(uhs, list):
+        uhs = []
+    printer_name = body.get("printer") or request.args.get("printer")
+
+    vistos = set()
+    limpos = []
+    erros = []
+    for item in uhs:
+        bruto = str(item or "").strip()
+        if not bruto:
+            continue
+        numero = re.sub(r"\D", "", bruto)
+        if not numero:
+            erros.append({"uh": bruto, "error": "UH inválida."})
+            continue
+        chave = numero.lstrip("0") or "0"
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        limpos.append(numero)
+
+    if not limpos:
+        return jsonify(
+            ok=False,
+            error="Informe ao menos uma UH válida.",
+            printed=[],
+            errors=erros,
+            count=0,
+        ), 400
+
+    impressos = []
+    for numero in limpos:
+        try:
+            informativo = obter_informativo(numero)
+            imprimir_docx(opcional(informativo, "Informativo"), printer_name=printer_name)
+            impressos.append(numero)
+        except Exception as e:
+            erros.append({"uh": numero, "error": str(e)})
+
+    return jsonify(
+        ok=not erros,
+        printed=impressos,
+        errors=erros,
+        count=len(impressos),
+    )
+
+
+def imprimir_relatorio_checkout(data_br):
+    """Gera, ordena (UH crescente) e imprime a previsão de check-outs."""
+    if not _desbravador_cookies:
+        raise RuntimeError("Sessão não conectada.")
+
+    session = build_session()
+    pdf = None
+    para_limpar = []
+    try:
+        params = [
+            ("rel", "true"),
+            ("dataInicial", data_br),
+            ("dataFinal", data_br),
+        ]
+        pdf = baixar_relatorio_pdf(
+            session,
+            RELATORIO_CHECKOUT_URL,
+            params,
+            "previsao_checkout.pdf",
+        )
+        para_limpar.append(pdf)
+
+        # Ordena as linhas pela UH em ordem crescente (a menor primeiro).
+        # O PDF do Desbravador é uma imagem; nesse caso a ordenação é feita
+        # por OCR a partir do ficheiro descarregado para a pasta temporária.
+        if sort_checkout_pdf:
+            try:
+                ordenado = Path(sort_checkout_pdf(
+                    pdf,
+                    get_temp_dir() / "previsao_checkout_ordenado.pdf",
+                    descending=False,
+                ))
+                if ordenado != pdf:
+                    para_limpar.append(ordenado)
+                    pdf = ordenado
+            except Exception as e:
+                print(
+                    "[checkout] não foi possível ordenar o PDF; "
+                    "a imprimir o original:",
+                    e,
+                    flush=True,
+                )
+
+        imprimir_pdf(pdf)
+        return {
+            "ok": True,
+            "relatorio": "checkout",
+            "data": data_br,
+        }
+    finally:
+        # O PDF original e o ordenado só podem ser apagados depois de a
+        # impressão os libertar.
+        if para_limpar:
+            try:
+                time.sleep(PRINT_HOLD_SECONDS)
+            except Exception:
+                pass
+        for caminho in para_limpar:
+            try:
+                if caminho and Path(caminho).exists():
+                    Path(caminho).unlink()
+            except OSError:
+                pass
+
+
+@app.post("/api/relatorio/checkout")
+def relatorio_checkout():
+    """Imprime a previsão de check-outs da data enviada (ISO ou BR)."""
+    try:
+        body = request.get_json(silent=True) or {}
+        data = str(body.get("data") or "").strip()
+
+        if not data:
+            data_br = datetime.now().strftime("%d/%m/%Y")
+        else:
+            m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", data)
+            if m:
+                data_br = f"{m.group(3)}/{m.group(2)}/{m.group(1)}"
+            elif re.match(r"^\d{2}/\d{2}/\d{4}$", data):
+                data_br = data
+            else:
+                return jsonify(
+                    ok=False,
+                    error="Data inválida. Use AAAA-MM-DD."
+                ), 400
+
+        try:
+            datetime.strptime(data_br, "%d/%m/%Y")
+        except ValueError:
+            return jsonify(ok=False, error="Data inválida."), 400
+
+        return jsonify(imprimir_relatorio_checkout(data_br))
+
+    except Exception as e:
+        return jsonify(
+            ok=False,
+            error=str(e)
+        ), 500
+
+
 @app.post("/api/relatorio/checkin")
 def relatorio_checkin():
     try:
@@ -1001,6 +1160,21 @@ def relatorio_governanca():
             ok=False,
             error=str(e)
         ), 500
+
+
+@app.post("/api/relatorio/camareiras")
+def relatorio_camareiras():
+    try:
+        resultado = imprimir_relatorio_camareiras()
+
+        return jsonify(resultado)
+
+    except Exception as e:
+        return jsonify(
+            ok=False,
+            error=str(e)
+        ), 500
+
 
 @app.get("/api/teste-relatorio-checkin")
 def teste_relatorio_checkin():
@@ -2003,6 +2177,27 @@ def _pdf_extratos(uhs, destino):
     return destino
 
 
+def _ordenar_por_uh(itens, chave="numero", descending=True):
+    """Ordena itens pelo número da UH.
+
+    A impressão é feita do maior para o menor: a impressora empilha de
+    baixo para cima, por isso o último item impresso (o menor) fica no topo
+    e a pilha final sai em ordem crescente.
+    """
+    def numero_uh(valor):
+        m = re.search(r"\d+", str(valor or ""))
+        return int(m.group()) if m else None
+
+    def chave_ord(item):
+        valor = item.get(chave) if isinstance(item, dict) else item
+        n = numero_uh(valor)
+        if n is None:
+            return (1, 0)
+        return (0, -n) if descending else (0, n)
+
+    return sorted(itens or [], key=chave_ord)
+
+
 @app.route("/api/imprimir-pdfs", methods=["POST", "OPTIONS"])
 def api_imprimir_pdfs():
     """Recebe os extratos já em PDF (base64) gerados pelo Desbravador,
@@ -2017,6 +2212,10 @@ def api_imprimir_pdfs():
     pdfs = payload.get("pdfs") or []
     if not isinstance(pdfs, list) or not pdfs:
         return jsonify(ok=False, error="Nenhum PDF recebido para impressão."), 400
+
+    # Maior UH primeiro, menor por último: a pilha da impressora fica
+    # crescente, com o menor no topo.
+    pdfs = _ordenar_por_uh(pdfs)
 
     try:
         juntado = fitz.open()
@@ -2080,6 +2279,9 @@ def api_imprimir_extratos():
     uhs = payload.get("uhs") or []
     if not isinstance(uhs, list) or not uhs:
         return jsonify(ok=False, error="Nenhuma UH enviada para impressão."), 400
+
+    # Maior UH primeiro, menor por último (pilha da impressora crescente).
+    uhs = _ordenar_por_uh(uhs)
 
     try:
         destino = get_temp_dir() / (

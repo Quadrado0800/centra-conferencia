@@ -13,6 +13,33 @@
   const log = (...a) => DEBUG && console.log("[Conferência]", ...a);
 
   /* ------------------------------------------------------------
+     Novidades da versão (ícone "!" no topo da barra lateral).
+     A versão vem do manifest; o fallback só serve para o harness
+     de testes, onde chrome.runtime.getManifest não existe.
+     ------------------------------------------------------------ */
+  const NOVIDADES = [
+    "Previsão de check-outs em ordem crescente de UH — inclusive quando o PDF vem em imagem (OCR).",
+    "Extrato de conta: navegação e pesquisa de UHs sempre disponíveis, sem depender do Modo conferência.",
+    "Conferência: pesquisa por UH no cabeçalho, além das setas e do teclado.",
+    "Lançamento de comandas: navegação lateral ‹ ›, busca por UH e atalhos ←/→.",
+    "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
+    "Só informativo por reserva e bloco Informativos separados com impressão exclusiva.",
+    "Conferência salva automaticamente ao abrir e ao fechar a janela.",
+    "Previsão de check-outs também na barra lateral, com a data do seletor."
+  ];
+  const NOVIDADES_EXEMPLO =
+    "No extrato, digite 305 em “Ir para UH…” e salte direto para a conta.\n" +
+    "Na previsão de check-outs, a ordem 404, 401, 305 passa a sair 305, 401, 404.";
+
+  function versaoExtensao() {
+    try {
+      const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
+      if (m && m.version) return m.version;
+    } catch (_) {}
+    return "2.2.0";
+  }
+
+  /* ------------------------------------------------------------
      Todo o código que tem de correr no MAIN world vive em
      `main-world.js`, declarado no manifest com "world": "MAIN":
        - hook que suprime o diálogo automático "Informação";
@@ -138,6 +165,21 @@
     return Boolean(c[id] || c["div-lancamento-" + id]);
   }
 
+  /* O estado está guardado por UH (um grupo tem várias UHs), mas só vale para
+     a reserva/conta em que foi feito. Quando o hóspede muda, o registo antigo
+     deixa de contar nos indicadores e é substituído ao abrir o modal. */
+  function conferenciaPertence(c, info) {
+    if (!c || !info) return false;
+    if (String(c.reserva || "") !== String(info.reserva || "")) return false;
+    if (c.conta && info.conta && String(c.conta) !== String(info.conta)) return false;
+    return true;
+  }
+
+  function conferenciaDaUh(conf, info) {
+    const c = conf && conf[info.numero];
+    return conferenciaPertence(c, info) ? c : null;
+  }
+
   /* ------------------------------------------------------------
      A UH pode ser conferida?
      Somente as OCUPADAS: o card traz o atributo `state`
@@ -261,7 +303,7 @@
   async function atualizarBadge(footer, uhEl) {
     const conf = await carregarConferencia();
     const info = extrairInfoDaUH(uhEl);
-    const c = conf[info.numero];
+    const c = conferenciaDaUh(conf, info);
     const badge = footer.querySelector("[data-badge]");
     if (!badge) return;
 
@@ -331,14 +373,26 @@
     *{box-sizing:border-box;font-family:Roboto,"Open Sans",sans-serif}
     .backdrop{position:fixed;inset:0;background:rgba(0,0,0,.5);
       display:flex;align-items:center;justify-content:center;z-index:2147483647}
-    .modal{background:#fff;border-radius:8px;width:min(900px,94vw);
+    .modal{background:#fff;border-radius:8px;width:min(900px,90vw);
       max-height:92vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3);
       font-size:13px;color:#393939}
-    .header{display:flex;justify-content:space-between;align-items:center;
+    .header{display:flex;justify-content:space-between;align-items:center;gap:10px;
       padding:14px 18px;border-bottom:1px solid #e9ecef;position:sticky;top:0;
       background:#fff;z-index:2}
-    .header h2{margin:0;font-size:16px;color:#0684c6}
-    .close{border:0;background:transparent;font-size:24px;cursor:pointer;color:#868e96;line-height:1}
+    .header h2{margin:0;font-size:16px;color:#0684c6;flex:1 1 auto;min-width:0;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .close{border:0;background:transparent;font-size:24px;cursor:pointer;color:#868e96;line-height:1;flex:0 0 auto}
+    /* Pesquisa por UH no modal de conferência. */
+    .nav-search{position:relative;flex:0 0 auto}
+    .nav-search input{width:132px;height:28px;border:1px solid #ced4da;border-radius:4px;
+      padding:0 8px;font-size:12px;color:#393939;background:#fff}
+    .nav-search input:focus{outline:2px solid rgba(6,132,198,.22);border-color:#0684c6}
+    .nav-search-dd{display:none;position:absolute;top:33px;right:0;min-width:168px;
+      max-height:240px;overflow:auto;background:#fff;border:1px solid #ddd;border-radius:4px;
+      box-shadow:0 3px 10px rgba(0,0,0,.15);z-index:10}
+    .nav-search-dd .opt{padding:6px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+    .nav-search-dd .opt:hover{background:#f1f5f9}
+    @media (max-width:620px){.nav-search input{width:96px}}
     .info{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;
       padding:12px 18px;background:#f8f9fa;font-size:13px}
     .abas{display:flex;gap:4px;padding:8px 18px 0;border-bottom:1px solid #e9ecef}
@@ -369,7 +423,34 @@
       background:#f8f9fa;color:#495057;border:1px solid #ced4da;font-weight:500}
     .sec:hover{background:#e9ecef}
     .loading{padding:40px;text-align:center;color:#868e96}
+    /* Navegação lateral entre UHs no modal de conferência. */
+    .nav-arrow{position:fixed;top:50%;transform:translateY(-50%);z-index:2147483647;
+      width:38px;height:64px;border:1px solid #d8dee5;border-radius:10px;
+      background:rgba(255,255,255,.96);color:#495057;font-size:30px;line-height:1;
+      cursor:pointer;display:flex;align-items:center;justify-content:center;
+      box-shadow:0 4px 16px rgba(0,0,0,.25);
+      transition:background .15s,color .15s,opacity .15s}
+    .nav-arrow:hover:not(:disabled){background:#0684c6;color:#fff;border-color:#0684c6}
+    .nav-arrow:disabled{opacity:.25;cursor:not-allowed}
+    /* Coladas ao modal em ecrãs largos; nas bordas quando não há espaço. */
+    .nav-arrow.prev{left:max(8px, calc(50% - min(450px,45vw) - 48px))}
+    .nav-arrow.next{right:max(8px, calc(50% - min(450px,45vw) - 48px))}
+    .nav-pos{font-size:12px;font-weight:400;color:#868e96;margin-left:8px;white-space:nowrap}
+    @media (max-width:900px){
+      .nav-arrow{width:34px;height:56px;font-size:26px}
+    }
   `;
+
+  /* Lista de UHs ocupadas para navegar no modal de conferência.
+     Respeita o filtro de check-out quando o UH atual está visível. */
+  function listaUHsConferencia(uhElAtual) {
+    const todas = [...document.querySelectorAll(".uh-main")].filter(estaOcupada);
+    const visiveis = todas.filter(c => !c.classList.contains("ext-uh-oculta"));
+    const base = visiveis.includes(uhElAtual) ? visiveis : todas;
+    return base
+      .map(el => ({ el, info: extrairInfoDaUH(el) }))
+      .filter(x => x.info.numero && (x.info.conta || x.info.reserva));
+  }
 
   async function abrirModalConferencia(uhEl) {
     if (!extAtiva) return;
@@ -390,7 +471,26 @@
         </div>
       </div>`;
 
-    const fechar = () => host.remove();
+    let aoTeclar = null;
+    let dirty = false;
+    let salvarAtual = null;
+    let fechando = false;
+    const fechar = async () => {
+      if (fechando) return;
+      fechando = true;
+      // Fechar (×, clique fora ou Esc) também guarda a conferência quando
+      // houve alterações, para um fecho acidental não perder o trabalho.
+      if (dirty && salvarAtual) {
+        try {
+          await salvarAtual(true);
+        } catch (e) {
+          console.error("[Conferência] falha ao salvar ao fechar:", e);
+          toastExt("Não foi possível salvar a conferência da UH " + info.numero + ".");
+        }
+      }
+      if (aoTeclar) window.removeEventListener("keydown", aoTeclar, true);
+      host.remove();
+    };
     shadow.querySelector(".backdrop").addEventListener("click", e => {
       if (e.target.classList.contains("backdrop")) fechar();
     });
@@ -407,17 +507,60 @@
       return;
     }
 
-    // Carrega estado persistido
+    // Carrega o estado persistido e reconcilia-o com a reserva/conta atuais.
+    // - Se a reserva mudou (novo hóspede), a conferência antiga é descartada.
+    // - Mantêm-se as marcações das comandas que ainda existem, acrescentam-se
+    //   as novas por conferir e removem-se as que já desapareceram.
+    // - Grava-se logo ao abrir, para os indicadores (badges/estatísticas)
+    //   refletirem o estado real desta reserva.
     const conf = await carregarConferencia();
-    const estado = conf[info.numero] || { comandas: {}, obs: "", total: dados.comandas.length };
+    const anterior = conf[info.numero];
+    const valida = conferenciaPertence(anterior, info);
+    const comandas = {};
+    dados.comandas.forEach(c => {
+      const id = String(c.id);
+      comandas[id] = valida ? estaConferida(anterior, id) : false;
+    });
+    const total = dados.comandas.length;
+    const okCount = Object.values(comandas).filter(Boolean).length;
+    const status = total === 0 ? "ok"
+                 : okCount === total ? "ok"
+                 : okCount === 0 ? "pendente" : "divergente";
+    const estado = {
+      status, comandas,
+      obs: valida ? (anterior.obs || "") : "",
+      total,
+      reserva: info.reserva,
+      conta: info.conta,
+      uh: info.numero,
+      ts: new Date().toISOString()
+    };
+    conf[info.numero] = estado;
+    try {
+      await salvarConferencia(conf);
+      const footer = uhEl.querySelector(".mapauh-popover-footer");
+      if (footer) await atualizarBadge(footer, uhEl);
+      atualizarEstatisticasSidebar();
+      notificarResumo(conf);
+    } catch (e) {
+      console.error("[Conferência] falha ao registar a conferência ao abrir:", e);
+      dirty = true;   // tenta novamente ao fechar
+    }
 
     // Renderiza o modal completo
     shadow.innerHTML = `
       <style>${MODAL_CSS}</style>
       <div class="backdrop">
+        <button type="button" class="nav-arrow prev" data-nav="-1"
+                title="UH anterior (←)" aria-label="UH anterior">‹</button>
         <div class="modal">
           <header class="header">
-            <h2>Conferência UH ${info.numero}${info.tipo ? " · " + info.tipo : ""}${info.hospede ? " · " + info.hospede : ""}</h2>
+            <h2>Conferência UH ${info.numero}${info.tipo ? " · " + info.tipo : ""}${info.hospede ? " · " + info.hospede : ""}<span class="nav-pos" data-nav-pos></span></h2>
+            <div class="nav-search">
+              <input type="text" class="nav-search-input" placeholder="Ir para UH…"
+                     autocomplete="off" aria-label="Ir para UH">
+              <div class="nav-search-dd" role="listbox"></div>
+            </div>
             <button class="close">×</button>
           </header>
           <div class="info">
@@ -480,7 +623,159 @@
             <button class="prim" data-acao="salvar">Salvar conferência</button>
           </footer>
         </div>
+        <button type="button" class="nav-arrow next" data-nav="1"
+                title="Próxima UH (→)" aria-label="Próxima UH">›</button>
       </div>`;
+
+    // ----- Navegação lateral entre UHs -----
+    const lista = listaUHsConferencia(uhEl);
+    const idx = lista.findIndex(x => x.el === uhEl || x.info.numero === info.numero);
+    let navegando = false;
+
+    const salvar = async (silencioso) => {
+      const comandas = {};
+      shadow.querySelectorAll(".chk").forEach(c => comandas[c.dataset.cid] = c.checked);
+
+      const total = dados.comandas.length;
+      const okCount = Object.values(comandas).filter(Boolean).length;
+      const status = total === 0 ? "ok"
+                   : okCount === total ? "ok"
+                   : okCount === 0 ? "pendente" : "divergente";
+
+      const todas = await carregarConferencia();
+      todas[info.numero] = {
+        status, comandas,
+        obs: shadow.querySelector("textarea").value,
+        total,
+        reserva: info.reserva,
+        conta: info.conta,
+        uh: info.numero,
+        ts: new Date().toISOString()
+      };
+      await salvarConferencia(todas);
+
+      const footer = uhEl.querySelector(".mapauh-popover-footer");
+      if (footer) await atualizarBadge(footer, uhEl);
+      atualizarEstatisticasSidebar();
+      notificarResumo(todas);
+
+      dirty = false;
+      if (silencioso) toastExt("Conferência da UH " + info.numero + " salva.");
+    };
+    salvarAtual = salvar;
+
+    const irPara = async (alvo) => {
+      if (navegando || !alvo) return;
+      if (alvo.el === uhEl || String(alvo.info.numero) === String(info.numero)) return;
+      navegando = true;
+      try {
+        // Guarda o progresso antes de trocar de UH (só se houve alterações),
+        // para o utilizador não perder as marcações feitas.
+        if (dirty) await salvar(true);
+        fechar();
+        abrirModalConferencia(alvo.el);
+      } catch (e) {
+        console.error("[Conferência] falha ao navegar:", e);
+        toastExt("Não foi possível salvar a conferência da UH " + info.numero + ".");
+        navegando = false;
+      }
+    };
+    const navegar = (delta) => {
+      const alvo = idx >= 0 ? lista[idx + delta] : null;
+      return irPara(alvo);
+    };
+
+    // Setas visuais + posição (ex.: 3/26).
+    const pos = shadow.querySelector("[data-nav-pos]");
+    if (pos) pos.textContent = idx >= 0 ? " · " + (idx + 1) + "/" + lista.length : "";
+    shadow.querySelectorAll("[data-nav]").forEach(btn => {
+      const delta = parseInt(btn.dataset.nav, 10) || 0;
+      btn.disabled = idx < 0 || !lista[idx + delta];
+      btn.addEventListener("click", () => navegar(delta));
+    });
+
+    // Pesquisa por UH (mesma lista das setas).
+    const busca = shadow.querySelector(".nav-search");
+    const buscaInput = shadow.querySelector(".nav-search-input");
+    const buscaDD = shadow.querySelector(".nav-search-dd");
+    const fecharBusca = () => { buscaDD.style.display = "none"; };
+    const escolherBusca = (alvo) => {
+      if (!alvo) return;
+      buscaInput.value = "";
+      fecharBusca();
+      irPara(alvo);
+    };
+    const renderBusca = (termo) => {
+      const v = String(termo || "").trim();
+      buscaDD.innerHTML = "";
+      if (!v) { fecharBusca(); return; }
+      const achados = lista
+        .filter(x => String(x.info.numero).includes(v))
+        .slice(0, 8);
+      if (!achados.length) { fecharBusca(); return; }
+      achados.forEach(alvo => {
+        const opt = document.createElement("div");
+        opt.className = "opt";
+        opt.textContent = "UH " + alvo.info.numero;
+        opt.addEventListener("mousedown", e => e.preventDefault());
+        opt.addEventListener("click", () => escolherBusca(alvo));
+        buscaDD.appendChild(opt);
+      });
+      buscaDD.style.display = "block";
+    };
+    buscaInput.addEventListener("input", () => renderBusca(buscaInput.value));
+    buscaInput.addEventListener("focus", () => {
+      if (buscaInput.value) renderBusca(buscaInput.value);
+    });
+    buscaInput.addEventListener("keydown", e => {
+      const v = buscaInput.value.trim();
+      if (e.key === "Enter") {
+        if (!v) return;
+        const alvo = lista.find(x => String(x.info.numero) === v)
+                  || lista.find(x => String(x.info.numero).includes(v));
+        if (alvo) {
+          e.preventDefault();
+          e.stopPropagation();
+          escolherBusca(alvo);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        buscaInput.value = "";
+        fecharBusca();
+        buscaInput.blur();
+      }
+    });
+    shadow.addEventListener("click", e => {
+      if (!busca.contains(e.target)) fecharBusca();
+    });
+
+    // Teclado: ←/→ navegam, Esc fecha. Ignora campos de texto (mas não
+    // checkboxes), para o utilizador poder escrever nas observações.
+    aoTeclar = (e) => {
+      if (!document.getElementById("ext-conferencia-host")) return;
+      // O evento atravessa o Shadow DOM com `target` retargetizado para o
+      // host; o foco real está em shadow.activeElement.
+      const ativo = shadow.activeElement || e.target;
+      // Esc fecha sempre — inclusive com o cursor nas observações. A
+      // exceção é a lista de pesquisa aberta: aí o Esc fecha só a lista.
+      if (e.key === "Escape") {
+        if (shadow.activeElement === buscaInput && buscaDD.style.display === "block") return;
+        e.preventDefault();
+        e.stopPropagation();
+        fechar();
+        return;
+      }
+      const digitando = ativo && (
+        ativo.tagName === "TEXTAREA" ||
+        ativo.isContentEditable ||
+        (ativo.tagName === "INPUT" && /^(text|number|search|email|url|tel|password)$/i.test(ativo.type || "text"))
+      );
+      if (digitando) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); navegar(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); navegar(1); }
+    };
+    window.addEventListener("keydown", aoTeclar, true);
 
     // ----- Handlers -----
     shadow.querySelector(".close").addEventListener("click", fechar);
@@ -508,45 +803,32 @@
     };
     shadow.querySelectorAll("tr[data-cid]").forEach(atualizarLinha);
     shadow.querySelectorAll(".chk").forEach(chk => {
-      chk.addEventListener("change", () => atualizarLinha(chk.closest("tr")));
+      chk.addEventListener("change", () => {
+        dirty = true;
+        atualizarLinha(chk.closest("tr"));
+      });
     });
 
     shadow.querySelector("[data-acao='marcar-todas']").addEventListener("click", () => {
+      dirty = true;
       shadow.querySelectorAll(".chk").forEach(c => c.checked = true);
       shadow.querySelectorAll("tr[data-cid]").forEach(atualizarLinha);
     });
     shadow.querySelector("[data-acao='desmarcar']").addEventListener("click", () => {
+      dirty = true;
       shadow.querySelectorAll(".chk").forEach(c => c.checked = false);
       shadow.querySelectorAll("tr[data-cid]").forEach(atualizarLinha);
     });
+    shadow.querySelector("textarea").addEventListener("input", () => { dirty = true; });
 
     shadow.querySelector("[data-acao='salvar']").addEventListener("click", async () => {
-      const comandas = {};
-      shadow.querySelectorAll(".chk").forEach(c => comandas[c.dataset.cid] = c.checked);
-
-      const total = dados.comandas.length;
-      const okCount = Object.values(comandas).filter(Boolean).length;
-      const status = total === 0 ? "ok"
-                   : okCount === total ? "ok"
-                   : okCount === 0 ? "pendente" : "divergente";
-
-      const todas = await carregarConferencia();
-      todas[info.numero] = {
-        status, comandas,
-        obs: shadow.querySelector("textarea").value,
-        total,
-        reserva: info.reserva,
-        ts: new Date().toISOString()
-      };
-      await salvarConferencia(todas);
-
-      // Atualiza UI
-      const footer = uhEl.querySelector(".mapauh-popover-footer");
-      if (footer) await atualizarBadge(footer, uhEl);
-      atualizarEstatisticasSidebar();
-      notificarResumo(todas);
-
-      fechar();
+      try {
+        await salvar(false);
+        fechar();
+      } catch (e) {
+        console.error("[Conferência] falha ao salvar:", e);
+        toastExt("Não foi possível salvar a conferência da UH " + info.numero + ".");
+      }
     });
   }
 
@@ -561,11 +843,30 @@
     .ext-lanc-panel{background:#fff;width:min(1240px,96vw);max-height:94vh;
       display:flex;flex-direction:column;border-radius:6px;overflow:hidden;
       box-shadow:0 12px 44px rgba(0,0,0,.35)}
-    .ext-lanc-header{display:flex;justify-content:space-between;align-items:center;
+    .ext-lanc-header{display:flex;justify-content:space-between;align-items:center;gap:12px;
       padding:12px 18px;border-bottom:1px solid #e9ecef;background:#fff;flex:0 0 auto}
-    .ext-lanc-header h3{margin:0;font-size:16px;color:#393939;font-weight:600}
+    .ext-lanc-nav{display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 auto}
+    .ext-lanc-nav h3{margin:0;font-size:16px;color:#393939;font-weight:600;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ext-lanc-nav-btn{width:30px;height:30px;border:1px solid #ced4da;border-radius:5px;
+      background:#f8f9fa;color:#495057;font-size:20px;line-height:1;cursor:pointer;
+      display:flex;align-items:center;justify-content:center;padding:0;flex:0 0 auto}
+    .ext-lanc-nav-btn:hover:not(:disabled){background:#0684c6;border-color:#0684c6;color:#fff}
+    .ext-lanc-nav-btn:disabled{opacity:.35;cursor:not-allowed}
+    .ext-lanc-tools{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+    .ext-lanc-search{position:relative}
+    .ext-lanc-search input{width:150px;height:30px;border:1px solid #ced4da;border-radius:4px;
+      padding:0 8px;font-size:12px;color:#393939;background:#fff}
+    .ext-lanc-search input:focus{outline:2px solid rgba(6,132,198,.22);border-color:#0684c6}
+    .ext-lanc-search-dd{display:none;position:absolute;top:34px;right:0;min-width:170px;
+      max-height:240px;overflow:auto;background:#fff;border:1px solid #ddd;border-radius:4px;
+      box-shadow:0 3px 10px rgba(0,0,0,.15);z-index:20}
+    .ext-lanc-opt{padding:6px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+    .ext-lanc-opt:hover{background:#f1f5f9}
     .ext-lanc-close{border:0;background:transparent;font-size:24px;line-height:1;
-      cursor:pointer;color:#868e96}
+      cursor:pointer;color:#868e96;flex:0 0 auto}
+    @media (max-width:760px){.ext-lanc-search input{width:105px}}
+    @media (max-width:600px){.ext-lanc-search{display:none}}
     .ext-lanc-body{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;background:#fff;padding:0}
     .ext-lanc-loading{padding:40px;text-align:center;color:#868e96}
     .ext-lanc-error{margin:12px 18px;padding:10px 14px;background:#fff5f5;
@@ -758,6 +1059,34 @@
       return;
     }
     garantirCssLancamento();
+    // Lista de UHs para a navegação/pesquisa dentro do modal de lançamento.
+    // Só entram UHs com conta de hospedagem (as mesmas que conseguem abrir
+    // o formulário nativo).
+    const lista = listaUHsConferencia(uhEl)
+      .filter(x => x.info.conta)
+      .map(x => ({
+        conta: x.info.conta,
+        numero: x.info.numero,
+        reserva: x.info.reserva,
+        hospede: x.info.hospede,
+        saida: x.info.saida,
+        tipo: x.info.tipo
+      }));
+    let idx = lista.findIndex(x => String(x.numero) === String(info.numero));
+    if (idx < 0) {
+      idx = lista.findIndex(x => String(x.conta) === String(info.conta));
+    }
+    if (idx < 0) {
+      lista.unshift({
+        conta: info.conta,
+        numero: info.numero,
+        reserva: info.reserva,
+        hospede: info.hospede,
+        saida: info.saida,
+        tipo: info.tipo
+      });
+      idx = 0;
+    }
     // O modal em si roda no MAIN world (`main-world.js`, world "MAIN"):
     // precisa de toLoadComandas/jQuery/globals do Desbravador. O payload
     // vai em JSON (ver emitirParaMainWorld) — não passar objetos no
@@ -768,7 +1097,9 @@
       reserva: info.reserva,
       hospede: info.hospede,
       saida: info.saida,
-      tipo: info.tipo
+      tipo: info.tipo,
+      lista,
+      idx
     });
     // Confirmação do outro lado (o main world marca data-ext-ack-*)
     setTimeout(() => {
@@ -809,7 +1140,12 @@
     document.querySelectorAll(".uh-main[id^='uh-main-']").forEach(uhEl => {
       const info = extrairInfoDaUH(uhEl);
       if (info.numero && info.conta) {
-        lista.push({ numero: info.numero, conta: info.conta, ocupada: estaOcupada(uhEl) });
+        lista.push({
+          numero: info.numero,
+          conta: info.conta,
+          reserva: info.reserva,
+          ocupada: estaOcupada(uhEl)
+        });
       }
     });
     if (lista.length) {
@@ -945,6 +1281,51 @@
     prev.style.opacity = prev.disabled ? "0.45" : "";
   }
 
+  /* Data em que o botão de previsão de check-outs vai atuar: a mesma do
+     seletor "Data de check-out (saída)" acima. */
+  function atualizarDataCheckout() {
+    const hint = document.getElementById("ext-sb-checkout-data");
+    if (!hint) return;
+    const inp = document.getElementById("ext-sb-data");
+    const iso = (inp && inp.value) || hojeISO();
+    hint.textContent = "Data: " + (isoParaBR(iso) || iso);
+  }
+
+  async function imprimirPrevisaoCheckout() {
+    const btn = document.getElementById("ext-sb-checkout");
+    if (!btn || btn.disabled) return;
+
+    const inp = document.getElementById("ext-sb-data");
+    const iso = (inp && inp.value) || hojeISO();
+    const dataBR = isoParaBR(iso) || iso;
+    const original = btn.innerHTML;
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="ace-icon fa fa-spinner fa-spin"></i> Imprimindo…';
+    try {
+      // Sessão fresca no app local antes de pedir o relatório.
+      await sincronizarSessao({ forcar: true });
+
+      const r = await chrome.runtime.sendMessage({
+        type: "central:api",
+        path: "/api/relatorio/checkout",
+        method: "POST",
+        body: { data: iso }
+      });
+      if (!r || !r.ok) {
+        throw new Error((r && r.erro) || "Central de Impressões não respondeu.");
+      }
+      const d = r.dados || {};
+      if (d.ok === false) throw new Error(d.error || "Falha ao imprimir.");
+      toastExt("Previsão de check-outs de " + dataBR + " impressa.");
+    } catch (e) {
+      toastExt("Erro ao imprimir check-outs: " + ((e && e.message) || e));
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = original;
+    }
+  }
+
   /* ------------------------------------------------------------
      Filtro do mapa por data de check-out.
      Ligado pelo checkbox "Apenas check-outs (saída)": no Mapa de UHs
@@ -1009,6 +1390,8 @@
     sb.innerHTML = `
       <div class="ext-sb-head">
         <span class="ext-sb-title"><i class="ace-icon fa fa-check-square-o"></i> Modo conferência</span>
+        <button type="button" class="ext-sb-news-btn" id="ext-sb-news-btn"
+                title="Novidades da versão" aria-label="Novidades da versão">!</button>
       </div>
       <button type="button" class="ext-sb-close" title="Recolher barra lateral" aria-label="Recolher barra lateral">
         <i class="ace-icon fa fa-chevron-right"></i>
@@ -1019,6 +1402,13 @@
         <div class="ext-sb-stat"><span>Não verificadas</span><span class="ext-sb-stat-val pend" id="ext-sb-stat-naover">0</span></div>
       </div>
       <div class="ext-sb-body">
+        <div class="ext-sb-news" id="ext-sb-news" hidden>
+          <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
+                  title="Fechar">×</button>
+          <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
+          <ul id="ext-sb-news-list"></ul>
+          <div class="ext-sb-news-ex" id="ext-sb-news-ex"></div>
+        </div>
         <p class="ext-sb-desc">
           Confira e lance as comandas da UH direto do Mapa de UHs, sem sair da tela.
           Marque cada comanda conferida, acompanhe diárias e observações, e navegue
@@ -1049,6 +1439,13 @@
           <button type="button" id="ext-sb-acao-2" class="btn btn-sm btn-white" title="Desmarcar todas as UHs selecionadas">
             <i class="ace-icon fa fa-eraser"></i> Limpar seleção
           </button>
+        </div>
+        <div class="ext-sb-field ext-sb-checkout">
+          <button type="button" id="ext-sb-checkout" class="btn btn-sm btn-white"
+                  title="Imprimir a previsão de check-outs para a data selecionada acima">
+            <i class="ace-icon fa fa-print"></i> Imprimir previsão de check-outs
+          </button>
+          <div class="ext-sb-hint" id="ext-sb-checkout-data">Data: —</div>
         </div>
         <div class="ext-sb-pix">
           Se isso foi útil para você, considere me apoiar &lt;3<br>
@@ -1089,6 +1486,7 @@
         if (iso < dataInput.min) return;      // nunca antes de hoje
         dataInput.value = iso;
         atualizarBotoesData();
+        atualizarDataCheckout();
         aplicarFiltroCheckout();
       };
       dataPrev.addEventListener("click", () => moverDia(-1));
@@ -1096,9 +1494,11 @@
       dataInput.addEventListener("change", () => {
         if (dataInput.value && dataInput.value < hojeISO()) dataInput.value = hojeISO();
         atualizarBotoesData();
+        atualizarDataCheckout();
         aplicarFiltroCheckout();
       });
       atualizarBotoesData();
+      atualizarDataCheckout();
     }
 
     const chkFiltro = sb.querySelector("#ext-sb-apenas-checkout");
@@ -1107,6 +1507,29 @@
     // Botões de ação da barra lateral
     sb.querySelector("#ext-sb-acao-1").addEventListener("click", abrirPopupInfo);
     sb.querySelector("#ext-sb-acao-2").addEventListener("click", limparSelecaoUH);
+    const btnCheckout = sb.querySelector("#ext-sb-checkout");
+    if (btnCheckout) btnCheckout.addEventListener("click", imprimirPrevisaoCheckout);
+
+    // Ícone "!" e painel de novidades da versão.
+    const newsBtn = sb.querySelector("#ext-sb-news-btn");
+    const newsBox = sb.querySelector("#ext-sb-news");
+    if (newsBtn && newsBox) {
+      sb.querySelector("#ext-sb-news-ver").textContent = "v" + versaoExtensao();
+      const listaNews = sb.querySelector("#ext-sb-news-list");
+      NOVIDADES.forEach((item) => {
+        const li = document.createElement("li");
+        li.textContent = item;
+        listaNews.appendChild(li);
+      });
+      sb.querySelector("#ext-sb-news-ex").textContent = NOVIDADES_EXEMPLO;
+
+      const fecharNews = () => { newsBox.hidden = true; };
+      newsBtn.addEventListener("click", () => {
+        newsBox.hidden = !newsBox.hidden;
+        if (!newsBox.hidden) newsBox.scrollIntoView({ block: "nearest" });
+      });
+      sb.querySelector("#ext-sb-news-close").addEventListener("click", fecharNews);
+    }
 
     aplicarFiltroCheckout();
 
@@ -1278,7 +1701,10 @@
     try {
       const conf = await carregarConferencia();
       conferidos = universo
-        .filter(i => conf[i.numero] && conf[i.numero].status === "ok")
+        .filter(i => {
+          const c = conferenciaDaUh(conf, i);
+          return c && c.status === "ok";
+        })
         .map(i => i.numero);
     } catch (_) { /* sem storage: considera nada conferido */ }
 
@@ -1548,14 +1974,22 @@
       if (i.numero) porNumero[i.numero] = i;
     });
 
+    // A impressora empilha de baixo para cima: imprimir do maior para o
+    // menor deixa o menor no topo, pelo que a pilha final fica crescente.
+    const chaveUh = (n) => {
+      const m = String(n || "").match(/\d+/);
+      return m ? parseInt(m[0], 10) : Number.MAX_SAFE_INTEGER;
+    };
+    const ordenadas = [...numeros].sort((a, b) => chaveUh(b) - chaveUh(a));
+
     const pdfs = [];
     const problemas = [];
     let n = 0;
-    for (const numero of numeros) {
+    for (const numero of ordenadas) {
       const info = porNumero[numero];
       if (!info) { problemas.push("UH " + numero + ": não encontrada no mapa"); continue; }
       n++;
-      if (aoProgresso) aoProgresso(n, numeros.length, numero);
+      if (aoProgresso) aoProgresso(n, ordenadas.length, numero);
       try {
         const r = await gerarPdfExtrato(info);
         if (r) {
@@ -1812,8 +2246,10 @@
     // Universo = UHs OCUPADAS (mesmo denominador para as 3 estatísticas)
     const cards = [...document.querySelectorAll(".uh-main")]
       .filter(c => (c.getAttribute("state") || "").toUpperCase().includes("OCUPADA"));
-    const numeros = cards.length ? cards.map(c => extrairInfoDaUH(c).numero)
-                                 : uhs.map(u => u.numero);
+    const infos = cards.length
+      ? cards.map(c => extrairInfoDaUH(c))
+      : uhs.map(u => ({ numero: u.numero, reserva: u.reserva || "", conta: u.conta || "" }));
+    const numeros = infos.map(i => i.numero);
     const total = numeros.length;
 
     const setOcupadas = new Set(numeros);
@@ -1823,7 +2259,10 @@
     let ver = 0;
     try {
       const conf = await carregarConferencia();
-      numeros.forEach(n => { const st = conf[n]; if (st && st.status === "ok") ver++; });
+      infos.forEach(i => {
+        const st = conferenciaDaUh(conf, i);
+        if (st && st.status === "ok") ver++;
+      });
     } catch (_) {}
 
     elSel.textContent = selecionadas + "/" + total;
@@ -2013,7 +2452,9 @@
     aplicarFiltroCheckout();
     const li = document.getElementById("ext-nav-uh");
     if (!li) return;
-    const mostrar = extAtiva && estaNoExtrato() && uhs.length > 0;
+    // A navegação/pesquisa de UHs no extrato é independente do "Modo
+    // conferência": está disponível sempre que houver uma lista de UHs.
+    const mostrar = estaNoExtrato() && uhs.length > 0;
     li.style.display = mostrar ? "flex" : "none";
     if (!mostrar) return;
 
@@ -2094,8 +2535,19 @@
      Envia snapshot para o background (badge no ícone da extensão)
      ------------------------------------------------------------ */
   async function notificarResumo(todas) {
+    // Só contam os registos que ainda pertencem à reserva/conta atual de
+    // alguma UH no mapa — registos de hóspedes antigos ficam de fora.
+    const atuais = new Map();
+    document.querySelectorAll(".uh-main").forEach(el => {
+      const i = extrairInfoDaUH(el);
+      if (i.numero) atuais.set(i.numero, i);
+    });
+
     let pend = 0, div = 0;
-    Object.values(todas || {}).forEach(c => {
+    Object.keys(todas || {}).forEach(numero => {
+      const c = todas[numero];
+      const info = atuais.get(numero);
+      if (!info || !conferenciaPertence(c, info)) return;
       if (c.status === "pendente") pend++;
       else if (c.status === "divergente") div++;
     });
@@ -2168,7 +2620,7 @@
     document.querySelectorAll(".uh-main").forEach(uhEl => {
       if (!estaOcupada(uhEl)) return;
       const info = extrairInfoDaUH(uhEl);
-      const c = conf[info.numero];
+      const c = conferenciaDaUh(conf, info);
       if (!c) return;
       const total = c.total || 0;
       const ok = Object.values(c.comandas || {}).filter(Boolean).length;

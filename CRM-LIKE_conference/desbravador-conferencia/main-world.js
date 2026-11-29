@@ -124,7 +124,7 @@
     banner.innerHTML = "<b>Não foi possível salvar o lançamento.</b>";
   }
 
-  function salvar(overlay) {
+  function salvar(overlay, aoFechar) {
     const form = overlay.querySelector("#lancamento-form");
     if (!form) return;
     try { if (typeof window.toAntesDeSalvar === "function") window.toAntesDeSalvar(); } catch (_) {}
@@ -147,7 +147,11 @@
     })
       .then((r) => r.text().then((t) => ({ ok: r.ok, text: t })))
       .then((res) => {
-        if (res.ok) { overlay.remove(); toast("Lançamento salvo com sucesso."); }
+        if (res.ok) {
+          if (typeof aoFechar === "function") aoFechar();
+          else overlay.remove();
+          toast("Lançamento salvo com sucesso.");
+        }
         else { mostrarErro(overlay, res.text); }
       })
       .catch(() => mostrarErro(overlay, "Falha de conexão."))
@@ -284,23 +288,184 @@
     const numero = d.numero;
     if (!conta) { alert("Não foi possível identificar a conta de hospedagem desta UH."); return; }
 
+    const atual = {
+      conta: d.conta,
+      numero: d.numero,
+      reserva: d.reserva,
+      hospede: d.hospede,
+      saida: d.saida,
+      tipo: d.tipo
+    };
+    const lista = (Array.isArray(d.lista) ? d.lista : [])
+      .filter((x) => x && x.conta)
+      .map((x) => ({
+        conta: x.conta,
+        numero: x.numero,
+        reserva: x.reserva,
+        hospede: x.hospede,
+        saida: x.saida,
+        tipo: x.tipo
+      }));
+    let idx = lista.findIndex((x) => String(x.numero) === String(numero));
+    if (idx < 0) {
+      idx = lista.findIndex((x) => String(x.conta) === String(conta));
+    }
+    if (idx < 0) {
+      lista.unshift(atual);
+      idx = 0;
+    }
+
     const overlay = document.createElement("div");
     overlay.className = "ext-lanc-overlay";
     overlay.innerHTML =
       '<div class="ext-lanc-panel">' +
         '<header class="ext-lanc-header">' +
-          "<h3>Lançamento de Comandas — UH " + numero + "</h3>" +
-          '<button class="ext-lanc-close" title="Fechar">×</button>' +
+          '<div class="ext-lanc-nav">' +
+            '<button type="button" class="ext-lanc-nav-btn ext-lanc-prev" title="UH anterior (←)" aria-label="UH anterior">‹</button>' +
+            "<h3>Lançamento de Comandas — UH " + numero + "</h3>" +
+            '<button type="button" class="ext-lanc-nav-btn ext-lanc-next" title="Próxima UH (→)" aria-label="Próxima UH">›</button>' +
+          "</div>" +
+          '<div class="ext-lanc-tools">' +
+            '<div class="ext-lanc-search">' +
+              '<input type="text" class="ext-lanc-search-input" placeholder="Ir para UH…" autocomplete="off" aria-label="Ir para UH">' +
+              '<div class="ext-lanc-search-dd" role="listbox"></div>' +
+            "</div>" +
+            '<button class="ext-lanc-close" title="Fechar">×</button>' +
+          "</div>" +
         "</header>" +
         '<div class="ext-lanc-body"><div class="ext-lanc-loading">Carregando…</div></div>' +
       "</div>";
     document.body.appendChild(overlay);
 
-    const fechar = () => overlay.remove();
-    overlay.querySelector(".ext-lanc-close").addEventListener("click", fechar);
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) fechar(); });
-
     const body = overlay.querySelector(".ext-lanc-body");
+    const prevBtn = overlay.querySelector(".ext-lanc-prev");
+    const nextBtn = overlay.querySelector(".ext-lanc-next");
+    const searchWrap = overlay.querySelector(".ext-lanc-search");
+    const searchInput = overlay.querySelector(".ext-lanc-search-input");
+    const searchDD = overlay.querySelector(".ext-lanc-search-dd");
+    let sujo = false;
+    let navegando = false;
+    let fechado = false;
+
+    const fechar = () => {
+      fechado = true;
+      document.removeEventListener("keydown", aoTeclar, true);
+      overlay.remove();
+    };
+
+    const irPara = (alvo) => {
+      if (navegando || !alvo) return;
+      const mesma = String(alvo.numero) === String(numero);
+      if (mesma) return;
+      // O formulário nativo pode ter alterações por salvar. O diálogo é a
+      // última barreira antes de descartar o que o utilizador escreveu.
+      if (sujo && !window.confirm("Há alterações não salvas nesta UH. Sair sem salvar?")) return;
+      navegando = true;
+      let novoIdx = lista.findIndex((x) => String(x.numero) === String(alvo.numero));
+      if (novoIdx < 0) {
+        novoIdx = lista.findIndex((x) => String(x.conta) === String(alvo.conta));
+      }
+      const proximo = {
+        conta: alvo.conta,
+        numero: alvo.numero,
+        reserva: alvo.reserva,
+        hospede: alvo.hospede,
+        saida: alvo.saida,
+        tipo: alvo.tipo,
+        lista,
+        idx: novoIdx >= 0 ? novoIdx : 0
+      };
+      fechar();
+      abrirLancamento(proximo);
+    };
+    const navegar = (delta) => irPara(lista[idx + delta]);
+
+    prevBtn.disabled = idx <= 0;
+    nextBtn.disabled = idx < 0 || idx >= lista.length - 1;
+    prevBtn.addEventListener("click", () => navegar(-1));
+    nextBtn.addEventListener("click", () => navegar(1));
+
+    const fecharDD = () => { searchDD.style.display = "none"; };
+    const escolher = (alvo) => {
+      if (!alvo) return;
+      searchInput.value = "";
+      fecharDD();
+      irPara(alvo);
+    };
+    const renderDD = (termo) => {
+      const v = String(termo || "").trim();
+      searchDD.innerHTML = "";
+      if (!v) { fecharDD(); return; }
+      const achados = lista
+        .filter((x) => String(x.numero).includes(v))
+        .slice(0, 8);
+      if (!achados.length) { fecharDD(); return; }
+      achados.forEach((alvo) => {
+        const opt = document.createElement("div");
+        opt.className = "ext-lanc-opt";
+        opt.textContent = "UH " + alvo.numero;
+        opt.addEventListener("mousedown", (e) => e.preventDefault());
+        opt.addEventListener("click", () => escolher(alvo));
+        searchDD.appendChild(opt);
+      });
+      searchDD.style.display = "block";
+    };
+    searchInput.addEventListener("input", () => renderDD(searchInput.value));
+    searchInput.addEventListener("focus", () => {
+      if (searchInput.value) renderDD(searchInput.value);
+    });
+    searchInput.addEventListener("keydown", (e) => {
+      const v = searchInput.value.trim();
+      if (e.key === "Enter") {
+        if (!v) return;
+        const alvo = lista.find((x) => String(x.numero) === v)
+                  || lista.find((x) => String(x.numero).includes(v));
+        if (alvo) {
+          e.preventDefault();
+          e.stopPropagation();
+          escolher(alvo);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        searchInput.value = "";
+        fecharDD();
+        searchInput.blur();
+      }
+    });
+
+    // Alterações reais do utilizador (eventos trusted). A inicialização
+    // programática do formulário e a pesquisa não contam como alteração.
+    const marcarSujo = (e) => {
+      if (e.isTrusted && !searchWrap.contains(e.target)) sujo = true;
+    };
+    overlay.addEventListener("input", marcarSujo, true);
+    overlay.addEventListener("change", marcarSujo, true);
+
+    // Teclado: ←/→ navegam, Esc fecha. Ignora os campos do formulário.
+    function aoTeclar(e) {
+      if (!document.body.contains(overlay)) return;
+      if (e.key === "Escape") {
+        if (document.activeElement === searchInput && searchDD.style.display === "block") return;
+        e.preventDefault();
+        e.stopPropagation();
+        fechar();
+        return;
+      }
+      const t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
+                t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); navegar(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); navegar(1); }
+    }
+    document.addEventListener("keydown", aoTeclar, true);
+
+    overlay.querySelector(".ext-lanc-close").addEventListener("click", fechar);
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) fechar();
+      if (!searchWrap.contains(e.target)) fecharDD();
+    });
+
     console.log("[CONF/main] overlay criado; a buscar /lancamento/hospedagem/" + conta);
 
     fetch("/lancamento/hospedagem/" + conta, {
@@ -309,6 +474,7 @@
     })
       .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
       .then((html) => {
+        if (fechado) return;
         body.innerHTML = html;
 
         // Os <script> inline do partial não correm via innerHTML: extraímos
@@ -329,7 +495,7 @@
           window.$(btnSalvar).off("click").on("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
-            salvar(overlay);
+            salvar(overlay, fechar);
           });
         }
 
@@ -339,6 +505,7 @@
         prepararPdv(body);
       })
       .catch((err) => {
+        if (fechado) return;
         console.error("[CONF/main] fetch do lancamento falhou:", err);
         body.innerHTML = '<div class="ext-lanc-loading" style="color:#CA0806">Erro ao carregar o lançamento: ' +
           err.message + "</div>";

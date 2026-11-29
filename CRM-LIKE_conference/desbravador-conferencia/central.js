@@ -26,6 +26,33 @@
   const DEBUG    = true;
   const log = (...a) => DEBUG && console.log("[Central]", ...a);
 
+  /* ------------------------------------------------------------
+     Novidades da versão (mostradas no ícone "!" do topo).
+     A versão vem do manifest; o fallback só serve para o harness
+     de testes, onde chrome.runtime.getManifest não existe.
+     ------------------------------------------------------------ */
+  const NOVIDADES = [
+    "Previsão de check-outs em ordem crescente de UH — inclusive quando o PDF vem em imagem (OCR).",
+    "Extrato de conta: navegação e pesquisa de UHs sempre disponíveis, sem depender do Modo conferência.",
+    "Conferência: pesquisa por UH no cabeçalho, além das setas e do teclado.",
+    "Lançamento de comandas: navegação lateral ‹ ›, busca por UH e atalhos ←/→.",
+    "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
+    "Só informativo por reserva e bloco Informativos separados com impressão exclusiva.",
+    "Conferência salva automaticamente ao abrir e ao fechar a janela.",
+    "Previsão de check-outs também na barra lateral, com a data do seletor."
+  ];
+  const NOVIDADES_EXEMPLO =
+    "No extrato, digite 305 em “Ir para UH…” e salte direto para a conta.\n" +
+    "Na previsão de check-outs, a ordem 404, 401, 305 passa a sair 305, 401, 404.";
+
+  function versaoExtensao() {
+    try {
+      const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
+      if (m && m.version) return m.version;
+    } catch (_) {}
+    return "2.2.0";
+  }
+
   const rotaAtiva = () =>
     (location.hash || "").toLowerCase().startsWith("#/central-impressoes");
 
@@ -207,7 +234,14 @@
     .grid-principal{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);
       gap:14px;align-items:start;margin-bottom:14px}
     .grid-principal > .card{margin-bottom:0}
-    @media (max-width:1150px){.grid-principal{grid-template-columns:1fr}}
+    /* O café ocupa a coluna direita; o bloco extra de informativos fica
+       na coluna esquerda, imediatamente abaixo do cartão de check-ins. */
+    .card-cafe{grid-column:2;grid-row:1 / span 2}
+    .card-extra{grid-column:1}
+    @media (max-width:1150px){
+      .grid-principal{grid-template-columns:1fr}
+      .card-cafe,.card-extra{grid-column:auto;grid-row:auto}
+    }
     .toolbar{display:flex;justify-content:space-between;align-items:flex-start;
       gap:12px;flex-wrap:wrap;margin-bottom:12px}
     .toolbar .tl,.toolbar .tr{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -221,6 +255,9 @@
     .btn-primary:not(:disabled):hover{background:#3178b6}
     .btn-default{background:#fff;color:#495057;border-color:#cfd6dd}
     .btn-default:not(:disabled):hover{background:#f2f5f8}
+    /* Botão exclusivo de "Informativos separados" (roxo, distinto do azul). */
+    .btn-info{background:#6f42c1;color:#fff;border-color:#6f42c1}
+    .btn-info:not(:disabled):hover{background:#5a35a3}
     select,input[type=number]{padding:6px 8px;border:1px solid #cfd6dd;border-radius:4px;
       font-size:13px;background:#fff;color:#393939}
     select{min-width:200px}
@@ -245,16 +282,31 @@
     .lista-chip b{color:#2b5c86;font-weight:700}
     .lista-chip.sel{background:#e9f7ed;border-color:#bfe3c8;color:#1a7f37}
     .lista-chip.sel b{color:#1a7f37}
+    .lista-chip.info{background:#f4f0fb;border-color:#d8c9f0;color:#573a9e}
+    .lista-chip.info b{color:#573a9e}
     .lista-mais{flex:0 0 auto;display:inline-flex;align-items:center;padding:4px 6px;
       color:#8a949e;font-size:13px;font-weight:700;letter-spacing:1.5px}
     .lista-central{margin-top:14px;padding-top:12px;border-top:1px solid #f0f2f5}
     .lista-central.recolhida{display:none}
-    .reserva{display:flex;align-items:flex-start;gap:10px;padding:11px 13px;
-      border:1px solid #e5e9ee;border-radius:6px;cursor:pointer}
+    .reserva{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+      padding:11px 13px;border:1px solid #e5e9ee;border-radius:6px}
     .reserva:hover{border-color:#bcd2e8;background:#fbfdff}
-    .reserva input{margin-top:3px;transform:scale(1.1)}
+    .reserva.so-info-ativa{border-color:#d8c9f0;background:#faf8ff;
+      box-shadow:inset 3px 0 0 #6f42c1}
+    .reserva-main{display:flex;align-items:flex-start;gap:10px;min-width:0;
+      flex:1 1 auto;cursor:pointer}
+    .reserva-main input{margin-top:3px;transform:scale(1.1)}
     .reserva .rid{font-weight:700;font-size:14px}
     .reserva .qs{color:#7a848e;font-size:12.5px;margin-top:2px;word-break:break-word}
+    /* Segundo checkbox da reserva: imprime SÓ o informativo desta UH/grupo
+       (sem confirmação nem ficha), independente das opções globais acima. */
+    .reserva-so-info{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
+      margin-top:2px;padding:3px 9px 3px 7px;border:1px solid #e5e9ee;border-radius:999px;
+      font-size:11.5px;color:#66707a;cursor:pointer;user-select:none;white-space:nowrap;
+      transition:background .15s,border-color .15s,color .15s}
+    .reserva-so-info:hover{border-color:#cbb8ea;background:#faf8ff}
+    .reserva-so-info input{accent-color:#6f42c1;transform:scale(1.05);margin:0;cursor:pointer}
+    .reserva-so-info.ativa{background:#f4f0fb;border-color:#d8c9f0;color:#573a9e;font-weight:600}
     .vazio{color:#9aa4ae;padding:14px 2px}
     .cafe{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin-top:12px}
     .cafe .box{border:1px solid #eef1f4;border-radius:6px;padding:12px}
@@ -267,16 +319,60 @@
     .msg.show{display:block}
     .msg.erro{background:#fdeaea;border-color:#f6cfd0;color:#b02a37}
     .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    .input-uhs{width:100%;padding:8px 10px;border:1px solid #cfd6dd;border-radius:4px;
+      font-size:13px;background:#fff;color:#393939}
+    .input-uhs:focus{outline:none;border-color:#6f42c1;
+      box-shadow:0 0 0 3px rgba(111,66,193,.15)}
+    /* Ícone "!" de novidades e painel da versão. */
+    .hdr-left{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+    .news-btn{width:26px;height:26px;border-radius:50%;border:2px solid #d9822b;
+      background:#fff7ed;color:#b45309;font-weight:800;font-size:15px;line-height:1;
+      cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+      padding:0;box-shadow:0 1px 3px rgba(0,0,0,.12);font-family:inherit}
+    .news-btn:hover{background:#ffedd5}
+    .news-pop{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;
+      display:flex;align-items:flex-start;justify-content:center;padding:48px 16px}
+    .news-pop[hidden]{display:none}
+    .news-card{position:relative;background:#fff;width:min(560px,94vw);max-height:80vh;
+      overflow:auto;border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.35);
+      padding:20px 22px;font-size:13px}
+    .news-card h3{margin:0 0 4px;font-size:17px;color:#428ece;padding-right:22px}
+    .news-card .ver{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;
+      background:#eef4fb;color:#3a6a9c;font-size:11.5px;font-weight:700;vertical-align:middle}
+    .news-card ul{margin:12px 0 0 18px;padding:0;line-height:1.55}
+    .news-card li{margin:0 0 7px}
+    .news-ex{margin-top:14px;padding:10px 12px;background:#fff7ed;border:1px solid #fed7aa;
+      border-radius:6px;color:#7c2d12;font-size:12.5px;line-height:1.5;white-space:pre-line}
+    .news-close{position:absolute;top:10px;right:12px;border:0;background:transparent;
+      font-size:22px;line-height:1;cursor:pointer;color:#868e96}
+    .news-close:hover{color:#495057}
+    .news-foot{margin-top:14px;text-align:right}
   `;
 
   const HTML = `
     <div class="wrap">
       <div class="hdr">
-        <button class="pill wait" id="st-pill" title="Clique para sincronizar a sessão">● Verificando sessão…</button>
+        <div class="hdr-left">
+          <button class="pill wait" id="st-pill" title="Clique para sincronizar a sessão">● Verificando sessão…</button>
+          <button class="news-btn" id="news-btn" type="button"
+                  title="Novidades da versão" aria-label="Novidades da versão">!</button>
+        </div>
         <div class="pix">
           Se isso foi útil para você, considere me apoiar &lt;3<br>
           Programa feito por <b>Isaac</b><br>
           Chave Pix e contato para suporte: <b>(94) 99663-5669</b>
+        </div>
+      </div>
+
+      <div class="news-pop" id="news-pop" hidden>
+        <div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
+          <button class="news-close" id="news-close" type="button" title="Fechar">×</button>
+          <h3 id="news-title">Novidades <span class="ver" id="news-version"></span></h3>
+          <ul id="news-list"></ul>
+          <div class="news-ex" id="news-example"></div>
+          <div class="news-foot">
+            <button class="btn btn-primary" id="news-ok" type="button">Entendi</button>
+          </div>
         </div>
       </div>
 
@@ -323,13 +419,31 @@
         </div>
 
         <!-- Coluna direita: previsão de café -->
-        <div class="card">
+        <div class="card card-cafe">
           <h3>Previsão de Café da Manhã</h3>
           <div class="row">
             <button class="btn btn-primary" id="btn-cafe">Atualizar</button>
             <button class="btn btn-default" id="btn-copiar" disabled>Copiar mensagem</button>
           </div>
           <div class="cafe" id="cafe"><div class="vazio">Carregando…</div></div>
+        </div>
+
+        <!-- Extra: informativos separados por UH (não exige reserva) -->
+        <div class="card card-extra">
+          <h3>Informativos separados</h3>
+          <input type="text" id="info-uhs" class="input-uhs"
+                 placeholder="Ex.: 101, 102, 205" autocomplete="off"
+                 title="Liste as UHs separadas por vírgula">
+          <div class="row" style="margin-top:10px;">
+            <button type="button" class="btn btn-info" id="btn-info-imprimir" disabled>
+              Imprimir informativos
+            </button>
+            <span class="hint" id="info-uhs-status">Nenhuma UH informada.</span>
+          </div>
+          <div class="hint" style="margin-top:6px;">
+            Botão exclusivo: imprime apenas os informativos das UHs acima,
+            sem confirmação nem ficha.
+          </div>
         </div>
       </div>
 
@@ -339,6 +453,7 @@
         <div class="row">
           <button class="btn btn-primary" id="btn-checkin">Check-in do dia</button>
           <button class="btn btn-primary" id="btn-governanca">Governança</button>
+          <button class="btn btn-primary" id="btn-camareiras">Camareiras</button>
           <label class="hint">Dias entre trocas
             <input type="number" id="dias" min="0" max="30" step="1" value="2">
           </label>
@@ -401,6 +516,37 @@
       const el = $("msg");
       el.className = "msg show" + (erro ? " erro" : "");
       el.textContent = texto || "";
+    }
+
+    /* ---------- novidades da versão ---------- */
+    const newsPop = $("news-pop");
+    const newsBtn = $("news-btn");
+    if (newsPop && newsBtn) {
+      $("news-version").textContent = "v" + versaoExtensao();
+      const listaNews = $("news-list");
+      NOVIDADES.forEach((item) => {
+        const li = document.createElement("li");
+        li.textContent = item;
+        listaNews.appendChild(li);
+      });
+      $("news-example").textContent = NOVIDADES_EXEMPLO;
+
+      const fecharNews = () => { newsPop.hidden = true; };
+      newsBtn.addEventListener("click", () => {
+        newsPop.hidden = !newsPop.hidden;
+      });
+      $("news-close").addEventListener("click", fecharNews);
+      $("news-ok").addEventListener("click", fecharNews);
+      newsPop.addEventListener("click", (e) => {
+        if (e.target === newsPop) fecharNews();
+      });
+      sh.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !newsPop.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          fecharNews();
+        }
+      }, true);
     }
 
     /* ---------- preferências ---------- */
@@ -507,17 +653,62 @@
       btn.title = listaRecolhida ? "Expandir a lista de reservas" : "Recolher a lista de reservas";
     }
 
+    /* ---------- informativos separados (UHs avulsas) ----------
+       O bloco "Informativos separados" aceita uma lista de UHs (101, 102…)
+       independente das reservas. É impresso pelo mesmo botão único. */
+    function lerUhsInformativos() {
+      const el = $("info-uhs");
+      const bruto = el ? el.value : "";
+      const vistos = new Set();
+      const out = [];
+      bruto.split(/[,;\s]+/).forEach(t => {
+        const s = t.trim();
+        if (!s) return;
+        const digitos = s.replace(/\D/g, "");
+        if (!digitos) return;
+        const chave = digitos.replace(/^0+/, "") || "0";
+        if (vistos.has(chave)) return;
+        vistos.add(chave);
+        out.push(digitos);
+      });
+      return out;
+    }
+
+    function atualizarStatusInformativos() {
+      const el = $("info-uhs-status");
+      if (!el) return;
+      const uhs = lerUhsInformativos();
+      el.textContent = uhs.length
+        ? uhs.length + " UH(s): " + uhs.join(", ")
+        : "Nenhuma UH informada.";
+    }
+
     function atualizarContadores() {
-      const sel = sh.querySelectorAll('input[name="reservaSelecionada"]:checked').length;
+      // Os dois marcadores são independentes: o principal imprime a reserva
+      // normalmente; o "Só informativo" imprime apenas o informativo. A
+      // seleção para efeitos do botão principal é a UNIÃO dos dois (sem
+      // duplicar). O botão exclusivo de informativos depende só do campo.
+      const marcadas = [...sh.querySelectorAll('input[name="reservaSelecionada"]:checked')].map(i => i.value);
+      const soInfoIds = [...sh.querySelectorAll(".chk-so-info:checked")].map(i => i.value);
+      const selecionadas = new Set([...marcadas, ...soInfoIds]);
+      const uhsInfo = lerUhsInformativos();
+      atualizarStatusInformativos();
       const tot = sh.querySelectorAll('input[name="reservaSelecionada"]').length;
-      $("sel-count").textContent = sel + " selecionado(s)";
-      $("btn-imprimir").disabled = sel === 0;
+      $("sel-count").textContent = selecionadas.size + " selecionado(s)" +
+        (soInfoIds.length ? " · " + soInfoIds.length + " só informativo" : "");
+      $("btn-imprimir").disabled = selecionadas.size === 0;
+      const btnInfo = $("btn-info-imprimir");
+      if (btnInfo) btnInfo.disabled = uhsInfo.length === 0;
       if (tot) $("total").textContent = tot + " apartamento(s)";
 
       // mantém a prévia horizontal (visível com a lista recolhida) em sincronia
       sh.querySelectorAll(".lista-chip[data-id]").forEach(c => {
         const chk = sh.querySelector('input[name="reservaSelecionada"][value="' + c.dataset.id + '"]');
-        c.classList.toggle("sel", !!chk && chk.checked);
+        const info = sh.querySelector('.chk-so-info[value="' + c.dataset.id + '"]');
+        const marcada = !!chk && chk.checked;
+        const soInformativo = !!info && info.checked;
+        c.classList.toggle("sel", marcada || soInformativo);
+        c.classList.toggle("info", soInformativo);
       });
     }
 
@@ -531,11 +722,17 @@
         return;
       }
       box.innerHTML = '<div class="lista">' + reservas.map(x =>
-        '<label class="reserva">' +
-          '<input type="checkbox" name="reservaSelecionada" value="' + x.id + '">' +
-          '<span><span class="rid">Reserva #' + x.id + "</span>" +
-          '<div class="qs">Quartos: ' + ((x.quartos && x.quartos.length) ? x.quartos.join(", ") : "não informado") + "</div></span>" +
-        "</label>"
+        '<div class="reserva" data-id="' + x.id + '">' +
+          '<label class="reserva-main">' +
+            '<input type="checkbox" name="reservaSelecionada" value="' + x.id + '">' +
+            '<span><span class="rid">Reserva #' + x.id + "</span>" +
+            '<div class="qs">Quartos: ' + ((x.quartos && x.quartos.length) ? x.quartos.join(", ") : "não informado") + "</div></span>" +
+          "</label>" +
+          '<label class="reserva-so-info" title="Imprimir apenas o informativo desta reserva/grupo (sem confirmação nem ficha)">' +
+            '<input type="checkbox" class="chk-so-info" value="' + x.id + '">' +
+            "<span>Só informativo</span>" +
+          "</label>" +
+        "</div>"
       ).join("") + "</div>";
 
       // prévia horizontal: no máximo 3 UHs, com "…" a indicar que há mais
@@ -552,8 +749,23 @@
       }
       $("lista-preview").innerHTML = previa.join("");
 
+      // Marcadores individuais e independentes:
+      //  - principal -> impressão normal (confirmação + opções);
+      //  - "Só informativo" -> apenas o informativo, sem confirmação nem ficha.
+      // Se os dois estiverem marcados, o "Só informativo" tem prioridade.
       box.querySelectorAll('input[name="reservaSelecionada"]').forEach(i =>
         i.addEventListener("change", atualizarContadores));
+
+      box.querySelectorAll(".chk-so-info").forEach(i =>
+        i.addEventListener("change", () => {
+          const row = i.closest(".reserva");
+          if (row) {
+            row.classList.toggle("so-info-ativa", i.checked);
+            i.closest(".reserva-so-info")?.classList.toggle("ativa", i.checked);
+          }
+          atualizarContadores();
+        }));
+
       atualizarContadores();
     }
 
@@ -582,35 +794,74 @@
     }
 
     async function imprimirSelecionados() {
-      const ids = [...sh.querySelectorAll('input[name="reservaSelecionada"]:checked')].map(i => i.value);
-      if (!ids.length) { msg("Selecione ao menos um apartamento.", true); return; }
+      // União dos dois marcadores independentes (principal + só informativo).
+      const marcadas = [...sh.querySelectorAll('input[name="reservaSelecionada"]:checked')].map(i => i.value);
+      const soInfo = new Set([...sh.querySelectorAll(".chk-so-info:checked")].map(i => i.value));
+      const ids = [...new Set([...marcadas, ...soInfo])];
+      if (!ids.length) { msg("Selecione ao menos um apartamento para imprimir.", true); return; }
+
+      // Separa as reservas marcadas como "Só informativo" das restantes.
+      // O backend só aceita um conjunto de opções por pedido, por isso as
+      // reservas "só informativo" seguem num segundo pedido, com confirmação
+      // e ficha desligadas. Assim a API do app não precisa de mudar.
+      // Quem tem os dois marcadores vai apenas no lote "só informativo".
+      const normais = ids.filter(id => !soInfo.has(id));
+      const somenteInfo = ids.filter(id => soInfo.has(id));
 
       const btn = $("btn-imprimir");
       btn.disabled = true;
       const orig = btn.textContent;
       btn.textContent = "Imprimindo…";
-      msg("Imprimindo " + ids.length + " apartamento(s)…");
+      msg("Imprimindo " + ids.length + " apartamento(s)…" +
+        (somenteInfo.length ? "\n" + somenteInfo.length + " apenas com informativo." : ""));
       salvarPrefs();
 
-      try {
-        const d = await api("/api/imprimir-lote", {
-          method: "POST",
-          body: {
-            ids,
-            printer: $("printer").value || "",
-            print_confirmation: true,
-            print_ficha: $("opt-ficha").checked,
-            print_informativos: $("opt-info").checked,
-            print_hold_seconds: parseInt($("opt-hold").value, 10) || 0
+      const printer = $("printer").value || "";
+      const acumulado = { count: 0, printed: [], errors: [] };
+
+      async function imprimirGrupo(lista, settings) {
+        if (!lista.length) return;
+        try {
+          const d = await api("/api/imprimir-lote", {
+            method: "POST",
+            body: Object.assign({ ids: lista, printer }, settings)
+          });
+          if (d) {
+            acumulado.count += d.count || 0;
+            if (Array.isArray(d.printed)) acumulado.printed.push(...d.printed);
+            if (Array.isArray(d.errors)) acumulado.errors.push(...d.errors);
           }
+        } catch (e) {
+          acumulado.errors.push({ id: lista.join(","), error: e.message });
+        }
+      }
+
+      try {
+        // 1) Impressão normal (confirmação + ficha/informativos conforme opções)
+        await imprimirGrupo(normais, {
+          print_confirmation: true,
+          print_ficha: $("opt-ficha").checked,
+          print_informativos: $("opt-info").checked,
+          print_hold_seconds: parseInt($("opt-hold").value, 10) || 0
         });
 
-        const linhas = ["Impressão concluída para " + ((d && d.count) || 0) + " apartamento(s)."];
-        if (d && d.printed && d.printed.length) {
-          linhas.push("Reservas: " + d.printed.map(x => "#" + x.reserva_id).join(", "));
+        // 2) Só informativo (sem confirmação, sem ficha)
+        await imprimirGrupo(somenteInfo, {
+          print_confirmation: false,
+          print_ficha: false,
+          print_informativos: true,
+          print_hold_seconds: 0
+        });
+
+        const linhas = ["Impressão concluída para " + acumulado.count + " apartamento(s)."];
+        if (somenteInfo.length) {
+          linhas.push("Só informativo: " + somenteInfo.map(id => "#" + id).join(", "));
         }
-        if (d && d.errors && d.errors.length) {
-          linhas.push("Falhas: " + d.errors.map(x => "#" + x.id + " (" + x.error + ")").join(" | "));
+        if (acumulado.printed.length) {
+          linhas.push("Reservas: " + acumulado.printed.map(x => "#" + x.reserva_id).join(", "));
+        }
+        if (acumulado.errors.length) {
+          linhas.push("Falhas: " + acumulado.errors.map(x => "#" + x.id + " (" + x.error + ")").join(" | "));
           msg(linhas.join("\n"), true);
         } else {
           msg(linhas.join("\n"));
@@ -624,6 +875,62 @@
       }
     }
 
+    /* Botão exclusivo do bloco "Informativos separados": imprime apenas os
+       informativos das UHs indicadas, sem tocar nas reservas. */
+    async function imprimirInformativosSeparados() {
+      const uhs = lerUhsInformativos();
+      if (!uhs.length) {
+        msg("Informe ao menos uma UH em “Informativos separados”.", true);
+        return;
+      }
+
+      const btn = $("btn-info-imprimir");
+      const orig = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "Imprimindo…"; }
+      msg("Imprimindo informativos separados… " + uhs.join(", "));
+
+      let erros = [];
+      try {
+        const d = await api("/api/imprimir-informativos", {
+          method: "POST",
+          body: { uhs, printer: $("printer").value || "" }
+        });
+        const impressos = (d && Array.isArray(d.printed)) ? d.printed : [];
+        erros = (d && Array.isArray(d.errors)) ? d.errors : [];
+
+        const linhas = [];
+        if (impressos.length) {
+          linhas.push("Informativos separados: " + impressos.length + " UH(s) — " +
+            impressos.join(", ") + ".");
+        }
+        if (!linhas.length) linhas.push("Nenhum informativo impresso.");
+        if (erros.length) {
+          linhas.push("Falhas: " + erros.map(x => "UH " + (x.uh || "?") +
+            " (" + x.error + ")").join(" | "));
+          msg(linhas.join("\n"), true);
+        } else {
+          msg(linhas.join("\n"));
+        }
+
+        // Limpa a lista quando tudo correu bem. Em caso de falha parcial, deixa
+        // só as UHs que falharam para o utilizador tentar de novo sem repetir
+        // as que já saíram.
+        if (erros.length) {
+          const falhas = [...new Set(erros
+            .map(x => String((x && x.uh) || "").replace(/\D/g, ""))
+            .filter(Boolean))];
+          if (falhas.length) $("info-uhs").value = falhas.join(", ");
+        } else {
+          $("info-uhs").value = "";
+        }
+      } catch (e) {
+        msg("Erro ao imprimir informativos separados: " + e.message, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+        atualizarContadores();
+      }
+    }
+
     /* ---------- relatórios ---------- */
     async function acaoRelatorio(btn, texto, path, body) {
       const orig = btn.textContent;
@@ -633,7 +940,7 @@
       try {
         const d = await api(path, { method: "POST", body });
         if (!d || !d.ok) throw new Error((d && d.error) || "Falha ao imprimir.");
-        msg(texto + " impresso com sucesso." + (d.data ? "\nData: " + d.data : "") +
+        msg("Impressão concluída: " + texto + "." + (d.data ? "\nData: " + d.data : "") +
             (d.andares ? "\nAndares: " + d.andares.join(", ") : ""));
       } catch (e) {
         msg("Erro: " + e.message, true);
@@ -723,23 +1030,36 @@ d.uh_amanha + " UHs | pax " + d.pax_amanha;
     });
     $("btn-desmarcar").addEventListener("click", () => {
       sh.querySelectorAll('input[name="reservaSelecionada"]').forEach(i => i.checked = false);
+      // "Desmarcar todos" também limpa o segundo checkbox ("Só informativo"),
+      // senão sobrava uma linha marcada para informativo sem reserva selecionada.
+      sh.querySelectorAll(".chk-so-info").forEach(i => i.checked = false);
+      sh.querySelectorAll(".reserva.so-info-ativa").forEach(r => r.classList.remove("so-info-ativa"));
+      sh.querySelectorAll(".reserva-so-info.ativa").forEach(l => l.classList.remove("ativa"));
       atualizarContadores();
     });
     $("btn-imprimir").addEventListener("click", imprimirSelecionados);
+    const btnImprimirInfo = $("btn-info-imprimir");
+    if (btnImprimirInfo) btnImprimirInfo.addEventListener("click", imprimirInformativosSeparados);
     $("btn-lista").addEventListener("click", () => {
       listaRecolhida = !listaRecolhida;
       aplicarLista();
     });
     aplicarLista();
+    const diasEntreTrocas = () => parseInt($("dias").value, 10) || 2;
     $("btn-checkin").addEventListener("click", (e) =>
       acaoRelatorio(e.currentTarget, "Relatório de Check-in do dia", "/api/relatorio/checkin", {}));
     $("btn-governanca").addEventListener("click", (e) =>
       acaoRelatorio(e.currentTarget, "Relatório de Governança", "/api/relatorio/governanca",
-        { dias_entre_trocas: parseInt($("dias").value, 10) || 2 }));
+        { dias_entre_trocas: diasEntreTrocas() }));
+    $("btn-camareiras").addEventListener("click", (e) =>
+      acaoRelatorio(e.currentTarget, "Relatórios das Camareiras", "/api/relatorio/camareiras",
+        { dias_entre_trocas: diasEntreTrocas() }));
     $("btn-cafe").addEventListener("click", atualizarCafe);
     $("btn-copiar").addEventListener("click", copiarCafe);
     ["printer", "opt-hold", "opt-ficha", "opt-info"].forEach(id =>
       $(id).addEventListener("change", salvarPrefs));
+    const infoUhs = $("info-uhs");
+    if (infoUhs) infoUhs.addEventListener("input", atualizarContadores);
 
     /* ---------- arranque da página ---------- */
     carregarImpressoras();
