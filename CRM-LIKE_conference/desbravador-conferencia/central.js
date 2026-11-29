@@ -39,7 +39,8 @@
     "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
     "Só informativo por reserva e bloco Informativos separados com impressão exclusiva.",
     "Conferência salva automaticamente ao abrir e ao fechar a janela.",
-    "Previsão de check-outs também na barra lateral, com a data do seletor."
+    "Previsão de check-outs também na barra lateral, com a data do seletor.",
+    "Painel de novidades compacto e expansível."
   ];
   const NOVIDADES_EXEMPLO =
     "No extrato, digite 305 em “Ir para UH…” e salte direto para a conta.\n" +
@@ -50,7 +51,16 @@
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.2.0";
+    return "2.2.1";
+  }
+
+  function urlNovidade(arquivo) {
+    try {
+      if (chrome.runtime && typeof chrome.runtime.getURL === "function") {
+        return chrome.runtime.getURL("novidades/" + arquivo);
+      }
+    } catch (_) {}
+    return "";
   }
 
   const rotaAtiva = () =>
@@ -339,10 +349,23 @@
     .news-card h3{margin:0 0 4px;font-size:17px;color:#428ece;padding-right:22px}
     .news-card .ver{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;
       background:#eef4fb;color:#3a6a9c;font-size:11.5px;font-weight:700;vertical-align:middle}
+    .news-sum{margin:8px 0 10px;color:#5b6670;font-size:12.5px;line-height:1.5}
+    .news-details{margin:0}
+    .news-details summary{cursor:pointer;font-weight:600;color:#428ece;font-size:12.5px;
+      padding:3px 0}
+    .news-details summary:hover{text-decoration:underline}
+    .news-details[open] summary{margin-bottom:8px}
     .news-card ul{margin:12px 0 0 18px;padding:0;line-height:1.55}
     .news-card li{margin:0 0 7px}
     .news-ex{margin-top:14px;padding:10px 12px;background:#fff7ed;border:1px solid #fed7aa;
       border-radius:6px;color:#7c2d12;font-size:12.5px;line-height:1.5;white-space:pre-line}
+    .news-shots{display:grid;gap:12px;margin-top:14px}
+    .news-shots figure{margin:0;border:1px solid #e5e9ee;border-radius:6px;overflow:hidden;
+      background:#fff}
+    .news-shots figure.search{max-width:330px;justify-self:center}
+    .news-shots img{display:block;width:100%;height:auto}
+    .news-shots figcaption{padding:7px 10px;font-size:11.5px;color:#66707a;
+      background:#f8f9fa;border-top:1px solid #eef1f4}
     .news-close{position:absolute;top:10px;right:12px;border:0;background:transparent;
       font-size:22px;line-height:1;cursor:pointer;color:#868e96}
     .news-close:hover{color:#495057}
@@ -368,8 +391,22 @@
         <div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
           <button class="news-close" id="news-close" type="button" title="Fechar">×</button>
           <h3 id="news-title">Novidades <span class="ver" id="news-version"></span></h3>
-          <ul id="news-list"></ul>
-          <div class="news-ex" id="news-example"></div>
+          <p class="news-sum">Navegação por UH, relatórios de Governança/Camareiras separados e melhorias na impressão.</p>
+          <details class="news-details">
+            <summary>Ver todas as novidades</summary>
+            <ul id="news-list"></ul>
+            <div class="news-ex" id="news-example"></div>
+            <div class="news-shots">
+              <figure>
+                <img data-news-img="nav.png" alt="Navegação lateral entre UHs" loading="lazy">
+                <figcaption>Setas ‹ › ou teclado ←/→ para trocar de UH.</figcaption>
+              </figure>
+              <figure class="search">
+                <img data-news-img="search.png" alt="Pesquisa por UH" loading="lazy">
+                <figcaption>Pesquisa: digite a UH e prima Enter — ou clique na sugestão.</figcaption>
+              </figure>
+            </div>
+          </details>
           <div class="news-foot">
             <button class="btn btn-primary" id="news-ok" type="button">Entendi</button>
           </div>
@@ -530,6 +567,10 @@
         listaNews.appendChild(li);
       });
       $("news-example").textContent = NOVIDADES_EXEMPLO;
+      sh.querySelectorAll("[data-news-img]").forEach((img) => {
+        const src = urlNovidade(img.dataset.newsImg);
+        if (src) img.src = src;
+      });
 
       const fecharNews = () => { newsPop.hidden = true; };
       newsBtn.addEventListener("click", () => {

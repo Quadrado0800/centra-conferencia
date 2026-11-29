@@ -25,7 +25,8 @@
     "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
     "Só informativo por reserva e bloco Informativos separados com impressão exclusiva.",
     "Conferência salva automaticamente ao abrir e ao fechar a janela.",
-    "Previsão de check-outs também na barra lateral, com a data do seletor."
+    "Previsão de check-outs também na barra lateral, com a data do seletor.",
+    "Painel de novidades compacto e expansível."
   ];
   const NOVIDADES_EXEMPLO =
     "No extrato, digite 305 em “Ir para UH…” e salte direto para a conta.\n" +
@@ -36,7 +37,16 @@
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.2.0";
+    return "2.2.1";
+  }
+
+  function urlNovidade(arquivo) {
+    try {
+      if (chrome.runtime && typeof chrome.runtime.getURL === "function") {
+        return chrome.runtime.getURL("novidades/" + arquivo);
+      }
+    } catch (_) {}
+    return "";
   }
 
   /* ------------------------------------------------------------
@@ -1392,6 +1402,27 @@
         <span class="ext-sb-title"><i class="ace-icon fa fa-check-square-o"></i> Modo conferência</span>
         <button type="button" class="ext-sb-news-btn" id="ext-sb-news-btn"
                 title="Novidades da versão" aria-label="Novidades da versão">!</button>
+        <div class="ext-sb-news" id="ext-sb-news" hidden>
+          <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
+                  title="Fechar">×</button>
+          <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
+          <p class="ext-sb-news-sum">Navegação por UH, relatórios separados e melhorias na impressão.</p>
+          <details class="ext-sb-news-details">
+            <summary>Ver todas as novidades</summary>
+            <ul id="ext-sb-news-list"></ul>
+            <div class="ext-sb-news-ex" id="ext-sb-news-ex"></div>
+            <div class="ext-sb-news-shots">
+              <figure>
+                <img data-news-img="nav.png" alt="Navegação lateral entre UHs" loading="lazy">
+                <figcaption>Setas ‹ › ou teclado ←/→.</figcaption>
+              </figure>
+              <figure>
+                <img data-news-img="search.png" alt="Pesquisa por UH" loading="lazy">
+                <figcaption>Pesquisa: digite a UH e prima Enter.</figcaption>
+              </figure>
+            </div>
+          </details>
+        </div>
       </div>
       <button type="button" class="ext-sb-close" title="Recolher barra lateral" aria-label="Recolher barra lateral">
         <i class="ace-icon fa fa-chevron-right"></i>
@@ -1402,13 +1433,6 @@
         <div class="ext-sb-stat"><span>Não verificadas</span><span class="ext-sb-stat-val pend" id="ext-sb-stat-naover">0</span></div>
       </div>
       <div class="ext-sb-body">
-        <div class="ext-sb-news" id="ext-sb-news" hidden>
-          <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
-                  title="Fechar">×</button>
-          <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
-          <ul id="ext-sb-news-list"></ul>
-          <div class="ext-sb-news-ex" id="ext-sb-news-ex"></div>
-        </div>
         <p class="ext-sb-desc">
           Confira e lance as comandas da UH direto do Mapa de UHs, sem sair da tela.
           Marque cada comanda conferida, acompanhe diárias e observações, e navegue
@@ -1522,13 +1546,26 @@
         listaNews.appendChild(li);
       });
       sb.querySelector("#ext-sb-news-ex").textContent = NOVIDADES_EXEMPLO;
+      sb.querySelectorAll("[data-news-img]").forEach((img) => {
+        const src = urlNovidade(img.dataset.newsImg);
+        if (src) img.src = src;
+      });
 
       const fecharNews = () => { newsBox.hidden = true; };
       newsBtn.addEventListener("click", () => {
         newsBox.hidden = !newsBox.hidden;
-        if (!newsBox.hidden) newsBox.scrollIntoView({ block: "nearest" });
       });
       sb.querySelector("#ext-sb-news-close").addEventListener("click", fecharNews);
+
+      // Popup: clique fora ou Esc fecham.
+      document.addEventListener("click", (e) => {
+        if (newsBox.hidden) return;
+        if (newsBox.contains(e.target) || newsBtn.contains(e.target)) return;
+        fecharNews();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !newsBox.hidden) fecharNews();
+      });
     }
 
     aplicarFiltroCheckout();

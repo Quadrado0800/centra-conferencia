@@ -98,6 +98,7 @@
 #ext-sidebar.aberto { transform: translateX(0); }
 
 #ext-sidebar .ext-sb-head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -136,14 +137,24 @@
 }
 #ext-sidebar .ext-sb-news-btn:hover { background: #ffedd5; }
 #ext-sidebar .ext-sb-news {
-  position: relative;
-  margin: 0 0 14px;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -92px;
+  right: 12px;
+  z-index: 10;
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+  margin: 0;
   padding: 12px 12px 10px;
   background: #fffaf2;
   border: 1px solid #fed7aa;
   border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
   font-size: 12px;
   color: #5b4a33;
+}
+@media (max-width: 700px) {
+  #ext-sidebar .ext-sb-news { left: 12px; }
 }
 #ext-sidebar .ext-sb-news[hidden] { display: none; }
 #ext-sidebar .ext-sb-news h4 {
@@ -163,6 +174,20 @@
   border-radius: 999px;
   padding: 1px 7px;
 }
+#ext-sidebar .ext-sb-news-sum {
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+#ext-sidebar .ext-sb-news-details { margin: 0; }
+#ext-sidebar .ext-sb-news-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #9a3412;
+  font-size: 12px;
+  padding: 3px 0;
+}
+#ext-sidebar .ext-sb-news-details summary:hover { text-decoration: underline; }
+#ext-sidebar .ext-sb-news-details[open] summary { margin-bottom: 7px; }
 #ext-sidebar .ext-sb-news ul {
   margin: 0 0 8px 16px;
   padding: 0;
@@ -177,6 +202,30 @@
   font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-line;
+}
+#ext-sidebar .ext-sb-news-shots {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+#ext-sidebar .ext-sb-news-shots figure {
+  margin: 0;
+  border: 1px solid #e5e9ee;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #fff;
+}
+#ext-sidebar .ext-sb-news-shots img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#ext-sidebar .ext-sb-news-shots figcaption {
+  padding: 5px 8px;
+  font-size: 11px;
+  color: #66707a;
+  background: #f8f9fa;
+  border-top: 1px solid #eef1f4;
 }
 #ext-sidebar .ext-sb-news-close {
   position: absolute;
