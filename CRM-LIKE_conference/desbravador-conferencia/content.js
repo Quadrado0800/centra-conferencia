@@ -18,26 +18,26 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
-    "Previsão de check-outs em ordem crescente de UH — inclusive quando o PDF vem em imagem (OCR).",
-    "Extrato de conta: navegação e pesquisa de UHs sempre disponíveis, sem depender do Modo conferência.",
-    "Conferência: pesquisa por UH no cabeçalho, além das setas e do teclado.",
-    "Lançamento de comandas: navegação lateral ‹ ›, busca por UH e atalhos ←/→.",
+    "Previsão de check-outs organizada por UH, da menor para a maior.",
+    "Extrato de conta: navegação e pesquisa de UHs disponíveis mesmo sem o Modo conferência.",
+    "Conferência: pesquise a UH no cabeçalho para abrir a conferência certa.",
+    "Lançamento de comandas: troque de UH pelas setas ou pela pesquisa.",
     "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
-    "Só informativo por reserva e bloco Informativos separados com impressão exclusiva.",
+    "Impressão apenas dos informativos por reserva ou pela opção Informativos separados.",
     "Conferência salva automaticamente ao abrir e ao fechar a janela.",
-    "Previsão de check-outs também na barra lateral, com a data do seletor.",
-    "Painel de novidades compacto e expansível."
+    "Previsão de check-outs também na barra lateral, com a data escolhida.",
+    "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "No extrato, digite 305 em “Ir para UH…” e salte direto para a conta.\n" +
-    "Na previsão de check-outs, a ordem 404, 401, 305 passa a sair 305, 401, 404.";
+    "No extrato, digite a UH em “Ir para UH…” e pressione Enter para abrir a conta.\n" +
+    "Na previsão de check-outs, as UHs aparecem da menor para a maior.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.2.1";
+    return "2.2.2";
   }
 
   function urlNovidade(arquivo) {
@@ -1414,11 +1414,11 @@
             <div class="ext-sb-news-shots">
               <figure>
                 <img data-news-img="nav.png" alt="Navegação lateral entre UHs" loading="lazy">
-                <figcaption>Setas ‹ › ou teclado ←/→.</figcaption>
+                <figcaption>Use as setas ‹ › ou as teclas ←/→.</figcaption>
               </figure>
               <figure>
                 <img data-news-img="search.png" alt="Pesquisa por UH" loading="lazy">
-                <figcaption>Pesquisa: digite a UH e prima Enter.</figcaption>
+                <figcaption>Pesquisa: digite a UH e pressione Enter.</figcaption>
               </figure>
             </div>
           </details>
