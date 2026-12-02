@@ -197,5 +197,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch(err => sendResponse({ ok: false, erro: String((err && err.message) || err) }));
   }
 
+  // Recuperação: limpa apenas o cache HTTP do Desbravador (sem cookies e
+  // sem os dados das conferências). A página é recarregada pelo content script.
+  if (msg.type === "central:limpar-cache") {
+    if (!chrome.browsingData) {
+      sendResponse({ ok: false, erro: "API browsingData indisponível." });
+    } else {
+      chrome.browsingData.remove(
+        { origins: ["https://desbravadorweb.com.br"] },
+        { cache: true },
+        () => {
+          const erro = chrome.runtime.lastError;
+          sendResponse(erro ? { ok: false, erro: erro.message } : { ok: true });
+        }
+      );
+    }
+  }
+
   return true;
 });

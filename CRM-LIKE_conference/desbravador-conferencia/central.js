@@ -32,26 +32,27 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
-    "Previsão de check-outs organizada por UH, da menor para a maior.",
-    "Extrato de conta: navegação e pesquisa de UHs disponíveis mesmo sem o Modo conferência.",
-    "Conferência: pesquise a UH no cabeçalho para abrir a conferência certa.",
-    "Lançamento de comandas: troque de UH pelas setas ou pela pesquisa.",
-    "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
-    "Impressão apenas dos informativos por reserva ou pela opção Informativos separados.",
+    "Novo scan das UHs: o ícone roxo ao lado do Modo conferência atualiza as conferências em segundo plano, respeitando um intervalo de 30 minutos.",
+    "O filtro de check-outs não esconde mais o mapa inteiro; se não houver UHs na data escolhida, ele é desligado automaticamente.",
+    "Proteção do mapa: se o Desbravador ficar sem UHs ou sem ícones, a extensão se desativa sozinha para o site continuar funcionando.",
+    "Nova opção “Limpar cache do Desbravador” na barra lateral, com recarga da página; se o problema continuar, feche e abra o navegador.",
+    "Atualizações automáticas sem pedir administrador a cada atualização (a conta do Windows precisa ser administrador).",
+    "Barra lateral com botões mais claros: “Imprimir extratos” e “Previsão de check-outs”.",
+    "Navegação e pesquisa por UH no extrato, na conferência e no lançamento de comandas.",
     "Conferência salva automaticamente ao abrir e ao fechar a janela.",
-    "Previsão de check-outs também na barra lateral, com a data escolhida.",
+    "Previsão de check-outs em ordem crescente, da menor UH para a maior.",
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "No extrato, digite a UH em “Ir para UH…” e pressione Enter para abrir a conta.\n" +
-    "Na previsão de check-outs, as UHs aparecem da menor para a maior.";
+    "Use o ícone roxo de scan ao lado do Modo conferência para atualizar as conferências em segundo plano.\n" +
+    "Se o mapa ficar estranho, use “Limpar cache do Desbravador” e recarregue a página.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.2.2";
+    return "2.3.0";
   }
 
   function urlNovidade(arquivo) {
@@ -391,12 +392,20 @@
         <div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
           <button class="news-close" id="news-close" type="button" title="Fechar">×</button>
           <h3 id="news-title">Novidades <span class="ver" id="news-version"></span></h3>
-          <p class="news-sum">Navegação por UH, relatórios de Governança/Camareiras separados e melhorias na impressão.</p>
+          <p class="news-sum">Scan de UHs, proteção do mapa, limpeza de cache e atualizações sem confirmação.</p>
           <details class="news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="news-list"></ul>
             <div class="news-ex" id="news-example"></div>
             <div class="news-shots">
+              <figure>
+                <img data-news-img="scan.png" alt="Scan de UHs" loading="lazy">
+                <figcaption>Scan: ícone roxo ao lado do Modo conferência, a cada 30 min.</figcaption>
+              </figure>
+              <figure>
+                <img data-news-img="cache.png" alt="Limpar cache do Desbravador" loading="lazy">
+                <figcaption>Mapa com problemas? Limpe o cache e recarregue.</figcaption>
+              </figure>
               <figure>
                 <img data-news-img="nav.png" alt="Navegação lateral entre UHs" loading="lazy">
                 <figcaption>Use as setas ‹ › ou as teclas ←/→ para trocar de UH.</figcaption>

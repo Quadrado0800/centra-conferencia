@@ -545,3 +545,87 @@
   opacity: .97;
   transition: opacity .25s;
 }
+
+/* Scan das UHs — ícone circular roxo antes do Modo conferência.
+   Mesmo roxo (#6f42c1) usado nos informativos da Central de Impressões. */
+#ext-scan-uhs {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #6f42c1;
+  cursor: pointer;
+  flex: 0 0 auto;
+  order: 3;
+  line-height: 1;
+  transition: background .15s, opacity .15s, transform .1s;
+}
+#ext-scan-uhs:hover:not(:disabled) { background: rgba(111, 66, 193, .12); }
+#ext-scan-uhs:active:not(:disabled) { transform: scale(.94); }
+#ext-scan-uhs:disabled { cursor: wait; }
+#ext-scan-uhs i { display: block; font-size: 28px; line-height: 1; }
+#ext-scan-uhs.ext-scan-cooldown { opacity: .5; }
+#ext-scan-uhs.ext-scan-spin i { animation: ext-scan-spin 1s linear infinite; }
+@keyframes ext-scan-spin { to { transform: rotate(360deg); } }
+
+/* Limpeza de cache do Desbravador (recuperação) */
+#ext-sidebar .ext-sb-cache {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #eef1f4;
+}
+#ext-sidebar .ext-sb-cache .btn {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-width: 1px;
+}
+#ext-sidebar .ext-sb-cache .ext-sb-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8a949e;
+  text-align: center;
+}
+
+/* Aviso persistente quando a extensão se desativa por falha do mapa */
+#ext-falha-mapa {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  width: min(720px, 94vw);
+  padding: 14px 16px;
+  background: #fff;
+  color: #393939;
+  border: 1px solid #e6d49a;
+  border-left: 5px solid #d39e00;
+  border-radius: 6px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, .28);
+  font-size: 13px;
+  line-height: 1.5;
+}
+#ext-falha-mapa h4 { margin: 0 0 6px; font-size: 15px; color: #8a6d1b; }
+#ext-falha-mapa p { margin: 0 0 8px; }
+#ext-falha-mapa .ext-falha-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+#ext-falha-mapa button {
+  padding: 7px 14px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#ext-falha-mapa button.prim { background: #6f42c1; color: #fff; border: 1px solid #6f42c1; }
+#ext-falha-mapa button.prim:hover { background: #5a35a0; }
+#ext-falha-mapa button.sec { background: #f8f9fa; color: #495057; border: 1px solid #ced4da; }
+#ext-falha-mapa button.sec:hover { background: #e9ecef; }

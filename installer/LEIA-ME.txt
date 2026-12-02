@@ -5,7 +5,7 @@ Esta pasta foi criada pelo instalador. Contem:
 
   Central_Recepcionist_conf_plus_printer.exe   A aplicacao (servidor local)
   CentralRecepcionistaLauncher.exe             Arranca e vigia a aplicacao
-  CentralRecepcionistaUpdater.exe              Helper de atualizacao sob demanda
+  CentralRecepcionistaUpdater.exe              Helper de atualizacao (tarefa agendada)
   extension\                                   Extensao do Chrome (por instalar a mao)
   crx\                                         CRX assinado + updates.xml (instalacao automatica)
   logs\launcher.log                            Registo do launcher
@@ -28,10 +28,16 @@ ATUALIZACOES
 
 O updater nao fica registado como servico do Windows. Quando uma atualizacao
 for solicitada manualmente, ele executa uma copia temporaria de si proprio,
-baixa e verifica o instalador, executa a instalacao e termina. Quando a tarefa
-de arranque esta ativa, uma instancia leve residente aguarda ate as 12:00 locais,
-inicia esse processo unico e termina para permitir a substituicao segura.
-O instalador tambem inicia essa instancia imediatamente apos cada instalacao.
+baixa e verifica o instalador, executa a instalacao e termina.
+
+O instalador cria a tarefa agendada "Central do Recepcionista - atualizacoes",
+que arranca o updater com privilegios de administrador no inicio de sessao.
+Assim, a verificacao diaria das 12:00 nao pede confirmacao de administrador.
+Para isso, a conta do Windows usada na recepcao tem de ser administrador local.
+A tarefa e removida na desinstalacao.
+
+Se a tarefa nao puder ser criada, o updater usa o atalho de arranque normal e
+volta a pedir confirmacao de administrador.
 
 
 A EXTENSAO DO CHROME

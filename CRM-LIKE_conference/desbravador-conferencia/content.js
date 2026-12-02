@@ -8,6 +8,8 @@
   "use strict";
 
   const STORAGE_KEY = "desbravador_conferencia_v1";
+  const SCAN_KEY = "desbravador_scan_uhs_v1";
+  const SCAN_COOLDOWN_MS = 30 * 60 * 1000;
   const DEBUG = false;
 
   const log = (...a) => DEBUG && console.log("[Conferência]", ...a);
@@ -18,26 +20,27 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
-    "Previsão de check-outs organizada por UH, da menor para a maior.",
-    "Extrato de conta: navegação e pesquisa de UHs disponíveis mesmo sem o Modo conferência.",
-    "Conferência: pesquise a UH no cabeçalho para abrir a conferência certa.",
-    "Lançamento de comandas: troque de UH pelas setas ou pela pesquisa.",
-    "Relatórios: Governança (geral) e Camareiras (um relatório por andar) em botões separados.",
-    "Impressão apenas dos informativos por reserva ou pela opção Informativos separados.",
+    "Novo scan das UHs: o ícone roxo ao lado do Modo conferência atualiza as conferências em segundo plano, respeitando um intervalo de 30 minutos.",
+    "O filtro de check-outs não esconde mais o mapa inteiro; se não houver UHs na data escolhida, ele é desligado automaticamente.",
+    "Proteção do mapa: se o Desbravador ficar sem UHs ou sem ícones, a extensão se desativa sozinha para o site continuar funcionando.",
+    "Nova opção “Limpar cache do Desbravador” na barra lateral, com recarga da página; se o problema continuar, feche e abra o navegador.",
+    "Atualizações automáticas sem pedir administrador a cada atualização (a conta do Windows precisa ser administrador).",
+    "Barra lateral com botões mais claros: “Imprimir extratos” e “Previsão de check-outs”.",
+    "Navegação e pesquisa por UH no extrato, na conferência e no lançamento de comandas.",
     "Conferência salva automaticamente ao abrir e ao fechar a janela.",
-    "Previsão de check-outs também na barra lateral, com a data escolhida.",
+    "Previsão de check-outs em ordem crescente, da menor UH para a maior.",
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "No extrato, digite a UH em “Ir para UH…” e pressione Enter para abrir a conta.\n" +
-    "Na previsão de check-outs, as UHs aparecem da menor para a maior.";
+    "Use o ícone roxo de scan ao lado do Modo conferência para atualizar as conferências em segundo plano.\n" +
+    "Se o mapa ficar estranho, use “Limpar cache do Desbravador” e recarregue a página.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.2.2";
+    return "2.3.0";
   }
 
   function urlNovidade(arquivo) {
@@ -146,7 +149,7 @@
     return { comandas, diarias, ocupacao };
   }
 
-  async function buscarExtrato(reservaId) {
+  async function buscarExtrato(reservaId, timeoutMs) {
     if (!reservaId) throw new Error("Reserva não identificada nesta UH.");
 
     const headers = {
@@ -154,16 +157,25 @@
       "X-Requested-With": "XMLHttpRequest"
     };
 
-    const r = await fetch(`${URL_EXTRATO}/${reservaId}`, {
-      credentials: "include",
-      headers
-    });
-
-    if (!r.ok) {
-      throw new Error(`Falha ao buscar extrato (HTTP ${r.status}).`);
+    // O scan em lote passa um limite de tempo para uma UH lenta não travar
+    // o resto da fila. A abertura manual do modal continua sem limite.
+    const opcoes = { credentials: "include", headers };
+    let timer = null;
+    if (timeoutMs) {
+      const ctrl = new AbortController();
+      opcoes.signal = ctrl.signal;
+      timer = setTimeout(() => ctrl.abort(), timeoutMs);
     }
 
-    return parsearExtrato(await r.text());
+    try {
+      const r = await fetch(`${URL_EXTRATO}/${reservaId}`, opcoes);
+      if (!r.ok) {
+        throw new Error(`Falha ao buscar extrato (HTTP ${r.status}).`);
+      }
+      return parsearExtrato(await r.text());
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /* ------------------------------------------------------------
@@ -188,6 +200,53 @@
   function conferenciaDaUh(conf, info) {
     const c = conf && conf[info.numero];
     return conferenciaPertence(c, info) ? c : null;
+  }
+
+  /* Reconcilia o extrato com o estado guardado da UH. É usado tanto ao abrir
+     o modal como pelo scan em segundo plano, para os dois caminhos darem
+     exatamente o mesmo resultado. */
+  function montarEstadoConferencia(anterior, info, dados) {
+    const valida = conferenciaPertence(anterior, info);
+    const comandas = {};
+    dados.comandas.forEach(c => {
+      const id = String(c.id);
+      comandas[id] = valida ? estaConferida(anterior, id) : false;
+    });
+    const total = dados.comandas.length;
+    const okCount = Object.values(comandas).filter(Boolean).length;
+    const status = total === 0 ? "ok"
+                 : okCount === total ? "ok"
+                 : okCount === 0 ? "pendente" : "divergente";
+    return {
+      status, comandas,
+      obs: valida ? (anterior.obs || "") : "",
+      total,
+      reserva: info.reserva,
+      conta: info.conta,
+      uh: info.numero,
+      ts: new Date().toISOString()
+    };
+  }
+
+  /* Grava a conferência de uma UH a partir de um extrato já carregado.
+     Devolve o estado mesmo quando a gravação falha, para o modal ainda
+     conseguir renderizar as marcações. */
+  async function registrarConferenciaDaUh(uhEl, info, dados) {
+    const conf = await carregarConferencia();
+    const estado = montarEstadoConferencia(conf[info.numero], info, dados);
+    conf[info.numero] = estado;
+
+    let erroSalvar = null;
+    try {
+      await salvarConferencia(conf);
+      const footer = uhEl.querySelector(".mapauh-popover-footer");
+      if (footer) await atualizarBadge(footer, uhEl);
+      atualizarEstatisticasSidebar();
+      notificarResumo(conf);
+    } catch (e) {
+      erroSalvar = e;
+    }
+    return { estado, erroSalvar };
   }
 
   /* ------------------------------------------------------------
@@ -523,37 +582,9 @@
     //   as novas por conferir e removem-se as que já desapareceram.
     // - Grava-se logo ao abrir, para os indicadores (badges/estatísticas)
     //   refletirem o estado real desta reserva.
-    const conf = await carregarConferencia();
-    const anterior = conf[info.numero];
-    const valida = conferenciaPertence(anterior, info);
-    const comandas = {};
-    dados.comandas.forEach(c => {
-      const id = String(c.id);
-      comandas[id] = valida ? estaConferida(anterior, id) : false;
-    });
-    const total = dados.comandas.length;
-    const okCount = Object.values(comandas).filter(Boolean).length;
-    const status = total === 0 ? "ok"
-                 : okCount === total ? "ok"
-                 : okCount === 0 ? "pendente" : "divergente";
-    const estado = {
-      status, comandas,
-      obs: valida ? (anterior.obs || "") : "",
-      total,
-      reserva: info.reserva,
-      conta: info.conta,
-      uh: info.numero,
-      ts: new Date().toISOString()
-    };
-    conf[info.numero] = estado;
-    try {
-      await salvarConferencia(conf);
-      const footer = uhEl.querySelector(".mapauh-popover-footer");
-      if (footer) await atualizarBadge(footer, uhEl);
-      atualizarEstatisticasSidebar();
-      notificarResumo(conf);
-    } catch (e) {
-      console.error("[Conferência] falha ao registar a conferência ao abrir:", e);
+    const { estado, erroSalvar } = await registrarConferenciaDaUh(uhEl, info, dados);
+    if (erroSalvar) {
+      console.error("[Conferência] falha ao registar a conferência ao abrir:", erroSalvar);
       dirty = true;   // tenta novamente ao fechar
     }
 
@@ -1245,19 +1276,337 @@
     const noMapa = estaNoMapa();
     btn.style.display = noMapa ? "inline-flex" : "none";
     btn.disabled = !noMapa;
+    atualizarBotaoScan();
+  }
+
+  /* ------------------------------------------------------------
+     Scan das conferências (ícone roxo ao lado do Modo conferência)
+
+     Percorre as UHs ocupadas em ordem crescente e regista cada uma
+     como se a janela de conferência tivesse sido aberta. É feito sem
+     abrir o modal, para continuar em segundo plano mesmo que o
+     utilizador mude de janela ou entre no extrato de uma conta.
+     ------------------------------------------------------------ */
+  let scanRodando = false;
+  let scanIniciando = false;
+  let scanProgresso = null;
+  let scanEstadoCache = null;
+
+  function carregarScanEstado() {
+    return new Promise(res => {
+      chrome.storage.local.get([SCAN_KEY], r => res(r[SCAN_KEY] || {}));
+    });
+  }
+  function salvarScanEstado(dados) {
+    return new Promise(res => {
+      chrome.storage.local.set({ [SCAN_KEY]: dados }, res);
+    });
+  }
+  function minutosRestantesScan(estado) {
+    const ultimo = Number(estado && estado.lastScanAt) || 0;
+    const restante = SCAN_COOLDOWN_MS - (Date.now() - ultimo);
+    return restante > 0 ? Math.ceil(restante / 60000) : 0;
+  }
+
+  /* UHs ocupadas, sem duplicar números e em ordem crescente (101, 102, …). */
+  function listarUHsScan() {
+    const porNumero = new Map();
+    document.querySelectorAll(".uh-main").forEach(el => {
+      if (!estaOcupada(el)) return;
+      const info = extrairInfoDaUH(el);
+      if (!info.numero || !(info.conta || info.reserva)) return;
+      if (!porNumero.has(info.numero)) porNumero.set(info.numero, { el, info });
+    });
+    return [...porNumero.values()].sort((a, b) => {
+      const na = parseInt(a.info.numero, 10);
+      const nb = parseInt(b.info.numero, 10);
+      if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+      return String(a.info.numero).localeCompare(String(b.info.numero), "pt-BR", { numeric: true });
+    });
+  }
+
+  function atualizarBotaoScan() {
+    const btn = document.getElementById("ext-scan-uhs");
+    if (!btn) return;
+    btn.style.display = (extAtiva && estaNoMapa()) ? "inline-flex" : "none";
+
+    const ico = btn.querySelector("i");
+    if (scanRodando) {
+      btn.disabled = true;
+      btn.classList.add("ext-scan-spin");
+      btn.classList.remove("ext-scan-cooldown");
+      if (ico) ico.className = "ace-icon fa fa-refresh";
+      btn.title = scanProgresso
+        ? "Mapeando conferências: UH " + scanProgresso.uh +
+          " (" + scanProgresso.atual + "/" + scanProgresso.total + ")"
+        : "Mapeando conferências…";
+      btn.setAttribute("aria-label", scanProgresso
+        ? "Scanear UH's — UH " + scanProgresso.uh +
+          " (" + scanProgresso.atual + "/" + scanProgresso.total + ")"
+        : "Scanear UH's");
+      return;
+    }
+
+    btn.disabled = false;
+    btn.classList.remove("ext-scan-spin");
+    if (ico) ico.className = "ace-icon fa fa-refresh";
+    const restante = minutosRestantesScan(scanEstadoCache);
+    btn.classList.toggle("ext-scan-cooldown", restante > 0);
+    if (restante > 0) {
+      btn.title = "Scan recente. Disponível novamente em " + restante + " min.";
+      btn.setAttribute("aria-label", "Scanear UH's — disponível em " + restante + " min");
+    } else {
+      btn.title = "Mapear as conferências de todas as UHs ocupadas (a cada 30 min)";
+      btn.setAttribute("aria-label", "Scanear UH's");
+    }
+  }
+
+  async function scanearUHs() {
+    if (!extAtiva || scanRodando || scanIniciando) return;
+
+    // Marca já na entrada, antes do primeiro await, para um duplo clique
+    // não disparar dois scans em paralelo.
+    scanIniciando = true;
+    let estadoSalvo;
+    try {
+      estadoSalvo = await carregarScanEstado();
+    } finally {
+      scanIniciando = false;
+    }
+    scanEstadoCache = estadoSalvo;
+    const restante = minutosRestantesScan(estadoSalvo);
+    if (restante > 0) {
+      toastExt("Scan já realizado recentemente. Aguarde " + restante + " min.");
+      atualizarBotaoScan();
+      return;
+    }
+
+    const lista = listarUHsScan();
+    if (!lista.length) {
+      toastExt("Nenhuma UH ocupada para scanear.");
+      return;
+    }
+
+    scanRodando = true;
+    scanProgresso = { atual: 0, total: lista.length, uh: "" };
+    const inicio = Date.now();
+    const emCurso = { lastScanAt: inicio, status: "running", total: lista.length };
+    await salvarScanEstado(emCurso);
+    scanEstadoCache = emCurso;
+    atualizarBotaoScan();
+    toastExt("Scan iniciado: " + lista.length + " UHs.");
+
+    let ok = 0, falhas = 0, interrompido = false;
+    try {
+      for (let i = 0; i < lista.length; i++) {
+        if (!extAtiva) { interrompido = true; break; }
+        const item = lista[i];
+        scanProgresso = { atual: i + 1, total: lista.length, uh: item.info.numero };
+        atualizarBotaoScan();
+        try {
+          const dados = await buscarExtrato(item.info.conta || item.info.reserva, 20000);
+          const r = await registrarConferenciaDaUh(item.el, item.info, dados);
+          if (r.erroSalvar) throw r.erroSalvar;
+          ok++;
+        } catch (e) {
+          falhas++;
+          console.warn("[Conferência] scan falhou na UH " + item.info.numero + ":", e);
+        }
+        // Intervalo entre UHs para não enviar pedidos em rajada.
+        if (i < lista.length - 1) await new Promise(r => setTimeout(r, 450));
+      }
+    } finally {
+      scanRodando = false;
+      scanProgresso = null;
+      const fim = Date.now();
+      const resumo = {
+        lastScanAt: fim,
+        finishedAt: fim,
+        status: interrompido ? "interrompido" : "concluido",
+        total: lista.length,
+        ok, falhas
+      };
+      await salvarScanEstado(resumo);
+      scanEstadoCache = resumo;
+      atualizarBotaoScan();
+    }
+
+    if (interrompido) {
+      toastExt("Scan interrompido: " + ok + "/" + lista.length + " UHs.");
+    } else if (falhas) {
+      toastExt("Scan concluído: " + ok + "/" + lista.length + " UHs (" + falhas + " falha(s)).");
+    } else {
+      toastExt("Scan concluído: " + ok + " UHs mapeadas.");
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Recuperação do Desbravador
+
+     - Limpa o cache HTTP do domínio e recarrega (sem apagar cookies nem
+       conferências).
+     - Watchdog: se o mapa ficar sem cards/ícones por tempo demais, desliga
+       o Modo conferência para devolver o site ao funcionamento normal.
+     ------------------------------------------------------------ */
+  const WATCHDOG_INTERVALO_MS = 4000;
+  const WATCHDOG_LIMITE_MS = 20000;
+  let watchdogVazioDesde = 0;
+  let watchdogDesativou = false;
+  let limpandoCache = false;
+
+  function enviarLimparCache() {
+    return new Promise(resolve => {
+      let terminado = false;
+      const timer = setTimeout(() => {
+        if (terminado) return;
+        terminado = true;
+        resolve({ ok: false, erro: "tempo esgotado" });
+      }, 8000);
+
+      try {
+        chrome.runtime.sendMessage({ type: "central:limpar-cache" }, r => {
+          if (terminado) return;
+          terminado = true;
+          clearTimeout(timer);
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, erro: chrome.runtime.lastError.message });
+            return;
+          }
+          resolve(r || { ok: false, erro: "sem resposta" });
+        });
+      } catch (e) {
+        terminado = true;
+        clearTimeout(timer);
+        resolve({ ok: false, erro: String(e) });
+      }
+    });
+  }
+
+  async function limparCacheERecarregar(confirmar) {
+    if (limpandoCache) return;
+    if (confirmar && !window.confirm(
+      "Limpar o cache do Desbravador e recarregar a página?\n\n" +
+      "As conferências já salvas são mantidas."
+    )) return;
+
+    limpandoCache = true;
+    const btn = document.getElementById("ext-sb-cache");
+    const original = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="ace-icon fa fa-spinner fa-spin"></i> Limpando…';
+    }
+    toastExt("Limpando o cache do Desbravador…");
+
+    const r = await enviarLimparCache();
+    if (!r || !r.ok) {
+      limpandoCache = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = original;
+      }
+      toastExt("Não foi possível limpar o cache: " + ((r && r.erro) || "erro desconhecido"));
+      return;
+    }
+
+    // Estado transitório da Central também pode confundir a navegação.
+    try { sessionStorage.removeItem("extCentralImpressoesPendente"); } catch (_) {}
+    toastExt("Cache limpo. A recarregar…");
+    setTimeout(() => location.reload(), 700);
+  }
+
+  function verificarMapaNativo() {
+    if (!extAtiva || !estaNoMapa() || watchdogDesativou) {
+      watchdogVazioDesde = 0;
+      return;
+    }
+
+    // Só avalia depois de o SPA ter desenhado a casca da página.
+    const shell = document.querySelector(".div-titulo-conteudo") ||
+                  document.getElementById("conteudo-ajax");
+    if (!shell) {
+      watchdogVazioDesde = 0;
+      return;
+    }
+
+    const cards = document.querySelectorAll(".uh-main");
+    const icones = document.querySelectorAll(".uh-main .uh-icon");
+    if (cards.length > 0 && icones.length >= cards.length) {
+      watchdogVazioDesde = 0;
+      return;
+    }
+
+    if (!watchdogVazioDesde) watchdogVazioDesde = Date.now();
+    if (Date.now() - watchdogVazioDesde < WATCHDOG_LIMITE_MS) return;
+
+    const motivo = cards.length === 0
+      ? "O mapa de UHs não carregou"
+      : "Os ícones do mapa não carregaram";
+    desativarPorFalhaMapa(motivo);
+  }
+
+  function desativarPorFalhaMapa(motivo) {
+    if (watchdogDesativou) return;
+    watchdogDesativou = true;
+    watchdogVazioDesde = 0;
+    extAtiva = false;
+
+    try { atualizarBotaoToggle(); } catch (_) {}
+    try { atualizarBotaoScan(); } catch (_) {}
+    try { aplicarEstadoExtensao(); } catch (_) {}
+    try { toastExt("Modo conferência desativado automaticamente."); } catch (_) {}
+    mostrarAvisoFalhaMapa(motivo);
+  }
+
+  function mostrarAvisoFalhaMapa(motivo) {
+    document.getElementById("ext-falha-mapa")?.remove();
+    const box = document.createElement("div");
+    box.id = "ext-falha-mapa";
+    box.innerHTML =
+      '<h4>Modo conferência desativado automaticamente</h4>' +
+      '<p><b>' + motivo + '.</b> A extensão foi desligada para o Desbravador voltar ao normal.</p>' +
+      '<p>Recarregue a página. Se o problema continuar, limpe o cache e recarregue. ' +
+      'Se ainda persistir, feche e abra o navegador.</p>' +
+      '<div class="ext-falha-acoes">' +
+      '<button type="button" class="prim" data-cache>Limpar cache e recarregar</button>' +
+      '<button type="button" class="sec" data-fechar>Fechar</button>' +
+      '</div>';
+    document.body.appendChild(box);
+    box.querySelector("[data-cache]")
+      .addEventListener("click", () => limparCacheERecarregar(false));
+    box.querySelector("[data-fechar]")
+      .addEventListener("click", () => box.remove());
   }
 
   function injetarToggleExtensao() {
     const bar = garantirHeaderBar();
-    if (!bar || document.getElementById("ext-toggle")) return;
-    const btn = document.createElement("button");
-    btn.id = "ext-toggle";
-    btn.type = "button";
-    btn.style.cssText = "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; order:2;";
-    btn.addEventListener("click", alternarExtensao);
-    bar.appendChild(btn);
+    if (!bar) return;
+
+    if (!document.getElementById("ext-toggle")) {
+      const btn = document.createElement("button");
+      btn.id = "ext-toggle";
+      btn.type = "button";
+      btn.style.cssText = "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; order:2;";
+      btn.addEventListener("click", alternarExtensao);
+      bar.appendChild(btn);
+    }
+
+    if (!document.getElementById("ext-scan-uhs")) {
+      const scan = document.createElement("button");
+      scan.id = "ext-scan-uhs";
+      scan.type = "button";
+      scan.style.display = "none";
+      scan.style.order = "3";
+      scan.title = "Mapear as conferências de todas as UHs ocupadas (a cada 30 min)";
+      scan.setAttribute("aria-label", "Scanear UH's");
+      scan.innerHTML = '<i class="ace-icon fa fa-refresh"></i>';
+      scan.addEventListener("click", scanearUHs);
+      bar.appendChild(scan);
+    }
+
     atualizarBotaoToggle();
     atualizarVisibilidadeToggle();
+    atualizarBotaoScan();
   }
 
   /* ------------------------------------------------------------
@@ -1368,6 +1717,7 @@
     const cards = [...document.querySelectorAll(".uh-main")];
     const ligado = filtroCheckoutLigado();
     const alvoISO = document.getElementById("ext-sb-data")?.value || "";
+    const aviso = document.getElementById("ext-sb-filtro-aviso");
     // Universo do filtro: apenas UHs ocupadas. As livres (LIVRE /
     // LIVRE_CHECKIN) não têm saída para conferir e inflavam o total.
     const ocupadas = cards.filter(c => estaOcupada(c)).length;
@@ -1380,7 +1730,24 @@
       if (casa) visiveis++;
     });
 
-    const aviso = document.getElementById("ext-sb-filtro-aviso");
+    // Depois da virada de caixa a data escolhida pode deixar de ter qualquer
+    // UH e o filtro esconderia o mapa inteiro. O mapa nunca deve ficar vazio
+    // por causa do nosso filtro: nesse caso desligamos o filtro.
+    if (ligado && ocupadas > 0 && visiveis === 0) {
+      const chk = document.getElementById("ext-sb-apenas-checkout");
+      if (chk) chk.checked = false;
+      cards.forEach(c => c.classList.remove("ext-uh-oculta"));
+      if (aviso) {
+        aviso.style.display = "block";
+        aviso.innerHTML = "Nenhuma UH ocupada tem saída em <b>" +
+                          (isoParaBR(alvoISO) || "—") +
+                          "</b>. O filtro foi desligado para não esconder o mapa.";
+      }
+      toastExt("Filtro de check-out desligado: nenhuma UH com saída em " +
+               (isoParaBR(alvoISO) || "—") + ".");
+      return;
+    }
+
     if (!aviso) return;
     if (!ligado) {
       aviso.style.display = "none";
@@ -1406,12 +1773,20 @@
           <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
                   title="Fechar">×</button>
           <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
-          <p class="ext-sb-news-sum">Navegação por UH, relatórios separados e melhorias na impressão.</p>
+          <p class="ext-sb-news-sum">Scan de UHs, proteção do mapa e limpeza de cache.</p>
           <details class="ext-sb-news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="ext-sb-news-list"></ul>
             <div class="ext-sb-news-ex" id="ext-sb-news-ex"></div>
             <div class="ext-sb-news-shots">
+              <figure>
+                <img data-news-img="scan.png" alt="Scan de UHs" loading="lazy">
+                <figcaption>Scan: ícone roxo ao lado do Modo conferência, a cada 30 min.</figcaption>
+              </figure>
+              <figure>
+                <img data-news-img="cache.png" alt="Limpar cache do Desbravador" loading="lazy">
+                <figcaption>Mapa com problemas? Limpe o cache e recarregue.</figcaption>
+              </figure>
               <figure>
                 <img data-news-img="nav.png" alt="Navegação lateral entre UHs" loading="lazy">
                 <figcaption>Use as setas ‹ › ou as teclas ←/→.</figcaption>
@@ -1458,7 +1833,7 @@
         <div class="ext-sb-aviso" id="ext-sb-filtro-aviso" style="display:none;"></div>
         <div class="ext-sb-actions">
           <button type="button" id="ext-sb-acao-1" class="btn btn-sm btn-info" title="Resumo da conferência e impressão">
-            <i class="ace-icon fa fa-print"></i> Imprimir
+            <i class="ace-icon fa fa-print"></i> Imprimir extratos
           </button>
           <button type="button" id="ext-sb-acao-2" class="btn btn-sm btn-white" title="Desmarcar todas as UHs selecionadas">
             <i class="ace-icon fa fa-eraser"></i> Limpar seleção
@@ -1467,9 +1842,19 @@
         <div class="ext-sb-field ext-sb-checkout">
           <button type="button" id="ext-sb-checkout" class="btn btn-sm btn-white"
                   title="Imprimir a previsão de check-outs para a data selecionada acima">
-            <i class="ace-icon fa fa-print"></i> Imprimir previsão de check-outs
+            <i class="ace-icon fa fa-print"></i> Previsão de check-outs
           </button>
           <div class="ext-sb-hint" id="ext-sb-checkout-data">Data: —</div>
+        </div>
+        <div class="ext-sb-field ext-sb-cache">
+          <button type="button" id="ext-sb-cache" class="btn btn-sm btn-white"
+                  title="Limpar o cache do Desbravador e recarregar a página">
+            <i class="ace-icon fa fa-refresh"></i> Limpar cache do Desbravador
+          </button>
+          <div class="ext-sb-hint">
+            Use se o mapa ou o Desbravador ficarem estranhos. Se não resolver,
+            feche e abra o navegador.
+          </div>
         </div>
         <div class="ext-sb-pix">
           Se isso foi útil para você, considere me apoiar &lt;3<br>
@@ -1533,6 +1918,8 @@
     sb.querySelector("#ext-sb-acao-2").addEventListener("click", limparSelecaoUH);
     const btnCheckout = sb.querySelector("#ext-sb-checkout");
     if (btnCheckout) btnCheckout.addEventListener("click", imprimirPrevisaoCheckout);
+    const btnCache = sb.querySelector("#ext-sb-cache");
+    if (btnCache) btnCache.addEventListener("click", () => limparCacheERecarregar(true));
 
     // Ícone "!" e painel de novidades da versão.
     const newsBtn = sb.querySelector("#ext-sb-news-btn");
@@ -2382,7 +2769,14 @@
 
   function alternarExtensao() {
     extAtiva = !extAtiva;
+    if (extAtiva) {
+      // Reativação manual: o watchdog pode voltar a avaliar o mapa.
+      watchdogDesativou = false;
+      watchdogVazioDesde = 0;
+      document.getElementById("ext-falha-mapa")?.remove();
+    }
     atualizarBotaoToggle();
+    atualizarBotaoScan();
     aplicarEstadoExtensao();
     if (extAtiva) sincronizarSessao({ forcar: true });   // sessão fresca no app local
   }
@@ -2537,6 +2931,7 @@
     }).observe(alvo, { childList: true, subtree: true });
 
     window.addEventListener("hashchange", () => {
+      watchdogVazioDesde = 0;
       injetarToggleExtensao();
       injetarSidebar();
       injetarNavUH();
@@ -2579,6 +2974,11 @@
       const i = extrairInfoDaUH(el);
       if (i.numero) atuais.set(i.numero, i);
     });
+    // O scan pode terminar com o utilizador fora do mapa (ex.: no extrato).
+    // Nesse caso usa a última lista de UHs recolhida, em vez de enviar zeros.
+    if (!atuais.size) {
+      uhs.forEach(i => { if (i.numero) atuais.set(i.numero, i); });
+    }
 
     let pend = 0, div = 0;
     Object.keys(todas || {}).forEach(numero => {
@@ -2674,6 +3074,15 @@
     log("Extensão carregada.");
     observarPopovers();
     configurarNavegacaoUH();
+    carregarScanEstado().then(st => {
+      scanEstadoCache = st;
+      atualizarBotaoScan();
+    });
+    // Mantém o tempo restante do cooldown atualizado na dica do botão.
+    setInterval(() => { if (!scanRodando) atualizarBotaoScan(); }, 30000);
+    // Watchdog do mapa nativo: se as UHs/ícones desaparecerem por tempo
+    // demais, desliga a extensão em vez de deixar o site inutilizável.
+    setInterval(verificarMapaNativo, WATCHDOG_INTERVALO_MS);
     // Espera o SPA renderizar antes de restaurar
     setTimeout(restaurarBadges, 800);
     setTimeout(restaurarBadges, 2500);

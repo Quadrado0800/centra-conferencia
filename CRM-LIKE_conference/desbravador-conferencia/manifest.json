@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Central do recepcionista",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "Central do recepcionista — conferência de comandas no Mapa de UHs e Central de Impressões integrada como tela nativa do Desbravador.",
   "author": "Uso interno",
-  "permissions": ["storage", "cookies"],
+  "permissions": ["storage", "cookies", "browsingData"],
   "host_permissions": [
     "https://desbravadorweb.com.br/*",
     "https://*.desbravadorweb.com.br/*",
