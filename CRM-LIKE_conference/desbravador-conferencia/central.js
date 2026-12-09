@@ -32,6 +32,9 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
+    "Conferência: os itens da conta Extra agora aparecem junto das comandas; os de hospedagem vêm com a etiqueta vermelha “⚠ VERIFICAR!”.",
+    "Se houver item fora de diária na conta Faturada, a aba “Diárias faturadas” fica vermelha com ⚠ e o item ganha checkbox próprio para confirmação.",
+    "“Marcar todas OK” marca apenas as comandas/extra; os itens da conta Faturada continuam exigindo verificação individual.",
     "Novo scan das UHs: o ícone roxo ao lado do Modo conferência atualiza as conferências em segundo plano, respeitando um intervalo de 30 minutos.",
     "O filtro de check-outs não esconde mais o mapa inteiro; se não houver UHs na data escolhida, ele é desligado automaticamente.",
     "Proteção do mapa: se o Desbravador ficar sem UHs ou sem ícones, a extensão se desativa sozinha para o site continuar funcionando.",
@@ -44,15 +47,15 @@
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "Use o ícone roxo de scan ao lado do Modo conferência para atualizar as conferências em segundo plano.\n" +
-    "Se o mapa ficar estranho, use “Limpar cache do Desbravador” e recarregue a página.";
+    "Na conferência, os itens da conta Extra aparecem junto das comandas e os de hospedagem pedem “⚠ VERIFICAR!”.\n" +
+    "Itens fora de diária na conta Faturada ficam na aba “Diárias faturadas”, com alerta vermelho e checkbox próprio.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.3.0";
+    return "2.4.0";
   }
 
   function urlNovidade(arquivo) {
@@ -392,7 +395,7 @@
         <div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
           <button class="news-close" id="news-close" type="button" title="Fechar">×</button>
           <h3 id="news-title">Novidades <span class="ver" id="news-version"></span></h3>
-          <p class="news-sum">Scan de UHs, proteção do mapa, limpeza de cache e atualizações sem confirmação.</p>
+          <p class="news-sum">Conferência com itens Extra e verificação da conta Faturada.</p>
           <details class="news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="news-list"></ul>

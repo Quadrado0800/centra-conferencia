@@ -20,6 +20,9 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
+    "Conferência: os itens da conta Extra agora aparecem junto das comandas; os de hospedagem vêm com a etiqueta vermelha “⚠ VERIFICAR!”.",
+    "Se houver item fora de diária na conta Faturada, a aba “Diárias faturadas” fica vermelha com ⚠ e o item ganha checkbox próprio para confirmação.",
+    "“Marcar todas OK” marca apenas as comandas/extra; os itens da conta Faturada continuam exigindo verificação individual.",
     "Novo scan das UHs: o ícone roxo ao lado do Modo conferência atualiza as conferências em segundo plano, respeitando um intervalo de 30 minutos.",
     "O filtro de check-outs não esconde mais o mapa inteiro; se não houver UHs na data escolhida, ele é desligado automaticamente.",
     "Proteção do mapa: se o Desbravador ficar sem UHs ou sem ícones, a extensão se desativa sozinha para o site continuar funcionando.",
@@ -32,15 +35,15 @@
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "Use o ícone roxo de scan ao lado do Modo conferência para atualizar as conferências em segundo plano.\n" +
-    "Se o mapa ficar estranho, use “Limpar cache do Desbravador” e recarregue a página.";
+    "Na conferência, os itens da conta Extra aparecem junto das comandas e os de hospedagem pedem “⚠ VERIFICAR!”.\n" +
+    "Itens fora de diária na conta Faturada ficam na aba “Diárias faturadas”, com alerta vermelho e checkbox próprio.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.3.0";
+    return "2.4.0";
   }
 
   function urlNovidade(arquivo) {
@@ -100,9 +103,10 @@
     return isNaN(n) ? 0 : n;
   }
 
-  /* Lê o extrato (HTML) e separa comandas (extra) de diárias.
+  /* Lê o extrato (HTML) e separa comandas de diárias.
      Cada item é um <div id=div-lancamento-... class="extrato-div-comandas">
      com data-idlancamento, data-valor, data-quantidade, etc.
+     data-faturado="true" é a conta Faturado; "false" é a conta Extra.
      Diária = descrição contém DIÁRIA/HOSPEDAGEM. */
   function parsearExtrato(html) {
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -123,7 +127,9 @@
         valor:     parseMoeda(data.valor),
         total:     parseMoeda(data.total || data.valor),
         categoria: (data.categoria || "").toUpperCase(),
-        cortesia:  (data.itemCortesia || "").toLowerCase() === "true"
+        cortesia:  (data.itemCortesia || "").toLowerCase() === "true",
+        faturado:  data.faturado == null ? null : String(data.faturado).toLowerCase() === "true",
+        ordem:     parseInt(data.index || "0", 10) || 0
       };
 
       const up = descricao.toUpperCase()
@@ -133,7 +139,8 @@
         .replace(/Ó/g, "O").replace(/Ô/g, "O").replace(/Õ/g, "O")
         .replace(/Ú/g, "U");
 
-      if (up.includes("DIARIA") || up.includes("HOSPEDAGEM")) {
+      item.diaria = up.includes("DIARIA") || up.includes("HOSPEDAGEM");
+      if (item.diaria) {
         diarias.push(item);
       } else {
         comandas.push(item);
@@ -202,17 +209,64 @@
     return conferenciaPertence(c, info) ? c : null;
   }
 
+  /* Lista principal da conferência: comandas da conta Extra e itens de
+     diária/hospedagem da conta Extra (data-faturado="false"). A conta
+     Faturada não se mistura com as comandas. */
+  function comandasExtrasDaConferencia(dados) {
+    const lista = (dados.comandas || []).filter(c => c.faturado !== true);
+    (dados.diarias || []).forEach(d => {
+      if (d.faturado === false) lista.push(d);
+    });
+    return lista.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  }
+
+  /* Itens da conta Faturada que precisam de conferência: qualquer comanda
+     (não diária) lançada nessa conta. Ficam na aba "Diárias faturadas",
+     mas entram no estado/total da conferência por causa do checkbox. */
+  function itensVerificaveisFaturados(dados) {
+    return (dados.comandas || []).filter(c => c.faturado === true);
+  }
+
+  /* Todos os itens conferíveis (checkboxes e total): a lista principal mais
+     os itens fora de diária da conta Faturada. */
+  function itensDaConferencia(dados) {
+    return [...comandasExtrasDaConferencia(dados), ...itensVerificaveisFaturados(dados)]
+      .sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  }
+
+  /* Aba "Diárias faturadas": diárias faturadas e eventuais itens fora de
+     diária lançados nessa conta. */
+  function itensFaturados(dados) {
+    const lista = [
+      ...(dados.diarias || []).filter(d => d.faturado !== false),
+      ...itensVerificaveisFaturados(dados)
+    ];
+    return lista.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  }
+
+  /* Itens que exigem verificação manual na conferência:
+     - na conta Extra, só os itens de PDV HOSP (hospedagem);
+     - na conta Faturada, qualquer item que não seja diária/hospedagem. */
+  function itemPrecisaVerificar(item) {
+    if (!item) return false;
+    if (item.faturado === false) {
+      return String(item.pdv || "").trim().toUpperCase() === "HOSP";
+    }
+    return item.faturado === true && !item.diaria;
+  }
+
   /* Reconcilia o extrato com o estado guardado da UH. É usado tanto ao abrir
      o modal como pelo scan em segundo plano, para os dois caminhos darem
      exatamente o mesmo resultado. */
   function montarEstadoConferencia(anterior, info, dados) {
     const valida = conferenciaPertence(anterior, info);
+    const itens = itensDaConferencia(dados);
     const comandas = {};
-    dados.comandas.forEach(c => {
+    itens.forEach(c => {
       const id = String(c.id);
       comandas[id] = valida ? estaConferida(anterior, id) : false;
     });
-    const total = dados.comandas.length;
+    const total = itens.length;
     const okCount = Object.values(comandas).filter(Boolean).length;
     const status = total === 0 ? "ok"
                  : okCount === total ? "ok"
@@ -468,6 +522,9 @@
     .aba{border:0;background:transparent;padding:8px 14px;font-size:13px;cursor:pointer;
       color:#868e96;border-bottom:2px solid transparent}
     .aba.ativa{color:#0684c6;border-bottom-color:#0684c6;font-weight:600}
+    .aba.aba-alerta{color:#dc2626;font-weight:600}
+    .aba.aba-alerta.ativa{color:#dc2626;border-bottom-color:#dc2626}
+    .aba-icone{margin-right:4px}
     table{width:100%;border-collapse:collapse;font-size:13px}
     th,td{padding:8px 10px;border-bottom:1px solid #f1f3f5;text-align:left}
     th{background:#f8f9fa;font-weight:600;color:#495057;position:sticky;top:58px;z-index:1}
@@ -476,6 +533,11 @@
     input[type=checkbox]{transform:scale(1.2);cursor:pointer}
     .tag{background:#fff3bf;color:#946200;font-size:10px;padding:2px 6px;
       border-radius:4px;margin-left:6px;font-weight:700}
+    .tag.tag-verificar{background:#dc2626;color:#fff;border:1px solid #b91c1c;
+      box-shadow:0 1px 2px rgba(185,28,28,.28)}
+    tr.ext-item-verificar td{background:#fff1f2}
+    tr.ext-item-verificar td:first-child{box-shadow:inset 5px 0 0 #dc2626}
+    tr.ext-item-verificar td.desc{color:#991b1b;font-weight:600}
     .pdv{display:inline-block;background:#e9ecef;color:#495057;font-size:10px;
       padding:2px 6px;border-radius:4px;font-weight:700}
     .vazio{text-align:center;color:#adb5bd;padding:24px}
@@ -589,6 +651,23 @@
     }
 
     // Renderiza o modal completo
+    const listaItens = comandasExtrasDaConferencia(dados);
+    const listaDiarias = itensFaturados(dados);
+    const totalConferencia = itensDaConferencia(dados).length;
+    const temVerificacaoFaturada = itensVerificaveisFaturados(dados).length > 0;
+
+    const linhasDiarias = listaDiarias.map(d => {
+      const verificavel = itemPrecisaVerificar(d);
+      return `
+        <tr${verificavel ? ` data-cid="${d.id}" class="ext-item-verificar"` : ""}>
+          <td>${verificavel ? `<input type="checkbox" class="chk" data-cid="${d.id}" ${estaConferida(estado, d.id) ? "checked" : ""} title="Marque para confirmar que verificou este item" aria-label="Verificar item">` : ""}</td>
+          <td class="desc">${d.descricao}${verificavel ? ' <span class="tag tag-verificar" title="Item fora de diária na conta Faturada — confira antes de concluir">⚠ VERIFICAR!</span>' : ""}</td>
+          <td>${d.qtd}</td>
+          <td>R$ ${d.valor.toFixed(2)}</td>
+          <td>${d.data}</td>
+        </tr>`;
+    }).join("");
+
     shadow.innerHTML = `
       <style>${MODAL_CSS}</style>
       <div class="backdrop">
@@ -608,11 +687,11 @@
             <div><b>Reserva:</b> ${info.reserva || "—"}</div>
             <div><b>Saída:</b> ${info.saida || "—"}</div>
             <div><b>Ocupação:</b> ${dados.ocupacao || "—"}</div>
-            <div><b>Total comandas:</b> ${dados.comandas.length}</div>
+            <div><b>Total de itens:</b> ${totalConferencia}</div>
           </div>
           <div class="abas">
-            <button class="aba ativa" data-aba="comandas">Comandas (${dados.comandas.length})</button>
-            <button class="aba" data-aba="diarias">Diárias (${dados.diarias.length})</button>
+            <button class="aba ativa" data-aba="comandas">Comandas e extras (${listaItens.length})</button>
+            <button class="aba${temVerificacaoFaturada ? " aba-alerta" : ""}" data-aba="diarias">${temVerificacaoFaturada ? '<span class="aba-icone">⚠</span> ' : ""}Diárias faturadas (${listaDiarias.length})</button>
           </div>
           <div class="painel" data-painel="comandas">
             <table>
@@ -627,30 +706,27 @@
                 <th style="width:110px">Status</th>
               </tr></thead>
               <tbody>
-                ${dados.comandas.length ? dados.comandas.map(c => `
-                  <tr data-cid="${c.id}">
+                ${listaItens.length ? listaItens.map(c => `
+                  <tr data-cid="${c.id}"${itemPrecisaVerificar(c) ? ' class="ext-item-verificar"' : ""}>
                     <td><input type="checkbox" class="chk" data-cid="${c.id}" ${estaConferida(estado, c.id) ? "checked" : ""}></td>
                     <td>${c.comanda || "—"}</td>
-                    <td>${c.descricao}${c.cortesia ? ' <span class="tag">CORTESIA</span>' : ""}</td>
+                    <td class="desc">${c.descricao}${itemPrecisaVerificar(c) ? ' <span class="tag tag-verificar" title="Item que exige conferência manual — confira antes de concluir">⚠ VERIFICAR!</span>' : ""}${c.cortesia ? ' <span class="tag">CORTESIA</span>' : ""}</td>
                     <td>${c.qtd}</td>
                     <td><span class="pdv">${c.pdv || "—"}</span></td>
                     <td>R$ ${c.valor.toFixed(2)}</td>
                     <td>${c.data}</td>
                     <td class="cel-status"></td>
                   </tr>`).join("")
-                  : `<tr><td colspan="8" class="vazio">Nenhuma comanda lançada.</td></tr>`}
+                  : `<tr><td colspan="8" class="vazio">Nenhum item lançado.</td></tr>`}
               </tbody>
             </table>
           </div>
           <div class="painel" data-painel="diarias" style="display:none">
             <table>
-              <thead><tr><th>Descrição</th><th style="width:60px">Qtd</th>
+              <thead><tr><th style="width:40px">✓</th><th>Descrição</th><th style="width:60px">Qtd</th>
                 <th style="width:100px">Valor</th><th style="width:150px">Data</th></tr></thead>
               <tbody>
-                ${dados.diarias.length ? dados.diarias.map(d => `
-                  <tr><td>${d.descricao}</td><td>${d.qtd}</td>
-                    <td>R$ ${d.valor.toFixed(2)}</td><td>${d.data}</td></tr>`).join("")
-                  : `<tr><td colspan="4" class="vazio">Nenhuma diária faturada.</td></tr>`}
+                ${linhasDiarias || `<tr><td colspan="5" class="vazio">Nenhuma diária faturada.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -677,7 +753,7 @@
       const comandas = {};
       shadow.querySelectorAll(".chk").forEach(c => comandas[c.dataset.cid] = c.checked);
 
-      const total = dados.comandas.length;
+      const total = totalConferencia;
       const okCount = Object.values(comandas).filter(Boolean).length;
       const status = total === 0 ? "ok"
                    : okCount === total ? "ok"
@@ -852,8 +928,11 @@
 
     shadow.querySelector("[data-acao='marcar-todas']").addEventListener("click", () => {
       dirty = true;
-      shadow.querySelectorAll(".chk").forEach(c => c.checked = true);
-      shadow.querySelectorAll("tr[data-cid]").forEach(atualizarLinha);
+      // Só a lista principal de comandas/extra. Os itens da conta Faturada
+      // exigem verificação manual e não podem ser marcados em lote.
+      const painel = shadow.querySelector('[data-painel="comandas"]');
+      painel.querySelectorAll(".chk").forEach(c => c.checked = true);
+      painel.querySelectorAll("tr[data-cid]").forEach(atualizarLinha);
     });
     shadow.querySelector("[data-acao='desmarcar']").addEventListener("click", () => {
       dirty = true;
@@ -1773,7 +1852,7 @@
           <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
                   title="Fechar">×</button>
           <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
-          <p class="ext-sb-news-sum">Scan de UHs, proteção do mapa e limpeza de cache.</p>
+          <p class="ext-sb-news-sum">Conferência com itens Extra e verificação da conta Faturada.</p>
           <details class="ext-sb-news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="ext-sb-news-list"></ul>
