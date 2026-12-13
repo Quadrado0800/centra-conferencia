@@ -9,6 +9,8 @@
 
   const STORAGE_KEY = "desbravador_conferencia_v1";
   const SCAN_KEY = "desbravador_scan_uhs_v1";
+  const UI_PREFS_KEY = "desbravador_ui_prefs_v1";
+  const UI_PREFS_PADRAO = { mostrarCentral: true, mostrarModoConferencia: true };
   const SCAN_COOLDOWN_MS = 30 * 60 * 1000;
   const DEBUG = false;
 
@@ -20,6 +22,10 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
+    "Ocupação: a janela de conferência agora mostra o tipo de faturamento da UH; Particular aparece destacado.",
+    "Central de Impressões: cada reserva ganhou o link “Ver confirmação”, que abre a confirmação em uma nova guia.",
+    "Relatório de check-ins em ordem crescente de UH.",
+    "Lista e impressão dos check-ins em ordem crescente, como os check-outs e os extratos.",
     "Conferência: os itens da conta Extra agora aparecem junto das comandas; os de hospedagem vêm com a etiqueta vermelha “⚠ VERIFICAR!”.",
     "Se houver item fora de diária na conta Faturada, a aba “Diárias faturadas” fica vermelha com ⚠ e o item ganha checkbox próprio para confirmação.",
     "“Marcar todas OK” marca apenas as comandas/extra; os itens da conta Faturada continuam exigindo verificação individual.",
@@ -35,15 +41,15 @@
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "Na conferência, os itens da conta Extra aparecem junto das comandas e os de hospedagem pedem “⚠ VERIFICAR!”.\n" +
-    "Itens fora de diária na conta Faturada ficam na aba “Diárias faturadas”, com alerta vermelho e checkbox próprio.";
+    "A conferência mostra a Ocupação da UH — Faturado, Particular, Grupo ou Uso da casa.\n" +
+    "Na Central, o link “Ver confirmação” abre a confirmação da reserva em uma nova guia.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.4.0";
+    return "2.4.1";
   }
 
   function urlNovidade(arquivo) {
@@ -103,6 +109,12 @@
     return isNaN(n) ? 0 : n;
   }
 
+  function escaparHtml(txt) {
+    return String(txt == null ? "" : txt).replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
   /* Lê o extrato (HTML) e separa comandas de diárias.
      Cada item é um <div id=div-lancamento-... class="extrato-div-comandas">
      com data-idlancamento, data-valor, data-quantidade, etc.
@@ -110,6 +122,16 @@
      Diária = descrição contém DIÁRIA/HOSPEDAGEM. */
   function parsearExtrato(html) {
     const doc = new DOMParser().parseFromString(html, "text/html");
+
+    // Uma página de login/manutenção também pode chegar com HTTP 200.
+    // Sem o formulário do extrato (ou sem nenhuma linha), o conteúdo não é
+    // um extrato confiável: abortar evita gravar uma conferência vazia e
+    // apagar as marcações anteriores.
+    if (!doc.querySelector("#extrato-contas") &&
+        !doc.querySelector(".extrato-div-comandas")) {
+      throw new Error("O Desbravador não retornou um extrato válido. A sessão pode ter expirado.");
+    }
+
     const comandas = [], diarias = [];
 
     doc.querySelectorAll(".extrato-div-comandas[id^='div-lancamento-']").forEach(el => {
@@ -147,13 +169,29 @@
       }
     });
 
-    // Ocupação: o próprio extrato traz "Tipo de Faturamento: Particular/Empresa".
-    let ocupacao = null;
-    const corpo = String(html || "");
-    if (/particular/i.test(corpo)) ocupacao = "PARTICULAR";
-    else if (/empresa|cnpj/i.test(corpo)) ocupacao = "EMPRESA";
+    // Ocupação = tipo de faturamento da conta. O extrato traz o valor
+    // confiável no input #ext-tipoFaturamento (FATURADO, PARTICULAR,
+    // GRUPO, USODACASA). O texto visível fica como fallback.
+    const rotulosFaturamento = {
+      FATURADO: "Faturado",
+      PARTICULAR: "Particular",
+      GRUPO: "Grupo",
+      USODACASA: "Uso da casa",
+      EMPRESA: "Empresa"
+    };
+    const tipoFaturamento = (doc.querySelector("#ext-tipoFaturamento")?.value || "")
+      .trim().toUpperCase();
+    let ocupacao = rotulosFaturamento[tipoFaturamento] || null;
 
-    return { comandas, diarias, ocupacao };
+    if (!ocupacao) {
+      const rotulo = [...doc.querySelectorAll("h5")]
+        .find(h => /Tipo de Faturamento/i.test(h.textContent || ""));
+      const valor = (rotulo?.nextElementSibling?.textContent || "")
+        .replace(/\s+/g, " ").trim();
+      if (valor) ocupacao = valor;
+    }
+
+    return { comandas, diarias, ocupacao, tipoFaturamento };
   }
 
   async function buscarExtrato(reservaId, timeoutMs) {
@@ -178,6 +216,10 @@
       const r = await fetch(`${URL_EXTRATO}/${reservaId}`, opcoes);
       if (!r.ok) {
         throw new Error(`Falha ao buscar extrato (HTTP ${r.status}).`);
+      }
+      // Redirecionamento para login/erro não é um extrato válido.
+      if (r.redirected) {
+        throw new Error("A sessão do Desbravador expirou. Entre novamente para conferir.");
       }
       return parsearExtrato(await r.text());
     } finally {
@@ -535,6 +577,8 @@
       border-radius:4px;margin-left:6px;font-weight:700}
     .tag.tag-verificar{background:#dc2626;color:#fff;border:1px solid #b91c1c;
       box-shadow:0 1px 2px rgba(185,28,28,.28)}
+    .tag.tag-particular{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;
+      box-shadow:0 1px 2px rgba(7,89,133,.18)}
     tr.ext-item-verificar td{background:#fff1f2}
     tr.ext-item-verificar td:first-child{box-shadow:inset 5px 0 0 #dc2626}
     tr.ext-item-verificar td.desc{color:#991b1b;font-weight:600}
@@ -656,6 +700,15 @@
     const totalConferencia = itensDaConferencia(dados).length;
     const temVerificacaoFaturada = itensVerificaveisFaturados(dados).length > 0;
 
+    // Particular é o único tipo que precisa ficar explícito na conferência:
+    // é cobrança direta do hóspede, não uma conta faturada.
+    const ocupacao = String(dados.ocupacao || "").trim();
+    const ehParticular = /^particular$/i.test(ocupacao) ||
+                         String(dados.tipoFaturamento || "").toUpperCase() === "PARTICULAR";
+    const ocupacaoHtml = ehParticular
+      ? '<span class="tag tag-particular" title="Faturamento particular — cobrança direta do hóspede">PARTICULAR</span>'
+      : (ocupacao ? escaparHtml(ocupacao) : "—");
+
     const linhasDiarias = listaDiarias.map(d => {
       const verificavel = itemPrecisaVerificar(d);
       return `
@@ -686,7 +739,7 @@
           <div class="info">
             <div><b>Reserva:</b> ${info.reserva || "—"}</div>
             <div><b>Saída:</b> ${info.saida || "—"}</div>
-            <div><b>Ocupação:</b> ${dados.ocupacao || "—"}</div>
+            <div><b>Ocupação:</b> ${ocupacaoHtml}</div>
             <div><b>Total de itens:</b> ${totalConferencia}</div>
           </div>
           <div class="abas">
@@ -1333,6 +1386,7 @@
      estado NÃO é persistido em chrome.storage.
      ------------------------------------------------------------ */
   let extAtiva = false;
+  let uiPrefs = { ...UI_PREFS_PADRAO };
 
   function atualizarBotaoToggle() {
     const btn = document.getElementById("ext-toggle");
@@ -1348,14 +1402,67 @@
     }
   }
 
-  /* O toggle só é exibido/utilizável no Mapa de UHs */
+  /* O toggle só é exibido/utilizável no Mapa de UHs e se a preferência
+     "Modo conferência" estiver ligada no popup do ícone da extensão. */
   function atualizarVisibilidadeToggle() {
     const btn = document.getElementById("ext-toggle");
     if (!btn) return;
-    const noMapa = estaNoMapa();
-    btn.style.display = noMapa ? "inline-flex" : "none";
-    btn.disabled = !noMapa;
+    const mostrar = estaNoMapa() && uiPrefs.mostrarModoConferencia;
+    btn.style.display = mostrar ? "inline-flex" : "none";
+    btn.disabled = !mostrar;
     atualizarBotaoScan();
+  }
+
+  function carregarUIPrefs() {
+    return new Promise(res => {
+      try {
+        chrome.storage.local.get([UI_PREFS_KEY], r => {
+          uiPrefs = { ...UI_PREFS_PADRAO, ...((r && r[UI_PREFS_KEY]) || {}) };
+          res(uiPrefs);
+        });
+      } catch (_) { res(uiPrefs); }
+    });
+  }
+
+  function aplicarUIPrefsConferencia() {
+    atualizarVisibilidadeToggle();
+    // Se a alavanca foi escondida com o modo ligado, desliga-o para não
+    // deixar a conferência "presa" sem um controle visível. Se houver uma
+    // janela de conferência aberta, fecha-a pelo caminho normal (que salva)
+    // antes de remover a UI.
+    if (!uiPrefs.mostrarModoConferencia && extAtiva) {
+      const host = document.getElementById("ext-conferencia-host");
+      const encerrar = () => {
+        if (extAtiva) {
+          extAtiva = false;
+          atualizarBotaoToggle();
+          atualizarBotaoScan();
+          aplicarEstadoExtensao();
+        }
+      };
+      if (!host) { encerrar(); return; }
+      try { host.shadowRoot?.querySelector("button.close")?.click(); } catch (_) {}
+      let tentativas = 0;
+      const aguardarFechar = () => {
+        if (document.getElementById("ext-conferencia-host") && tentativas++ < 20) {
+          setTimeout(aguardarFechar, 100);
+          return;
+        }
+        encerrar();
+      };
+      aguardarFechar();
+    }
+  }
+
+  function configurarPreferenciasUI() {
+    carregarUIPrefs().then(aplicarUIPrefsConferencia);
+    try {
+      chrome.storage.onChanged?.addListener?.((changes, area) => {
+        if (area !== "local" || !changes[UI_PREFS_KEY]) return;
+        uiPrefs = { ...UI_PREFS_PADRAO, ...(changes[UI_PREFS_KEY].newValue || {}) };
+        aplicarUIPrefsConferencia();
+      });
+    } catch (_) {}
   }
 
   /* ------------------------------------------------------------
@@ -1407,7 +1514,8 @@
   function atualizarBotaoScan() {
     const btn = document.getElementById("ext-scan-uhs");
     if (!btn) return;
-    btn.style.display = (extAtiva && estaNoMapa()) ? "inline-flex" : "none";
+    btn.style.display = (extAtiva && estaNoMapa() && uiPrefs.mostrarModoConferencia)
+      ? "inline-flex" : "none";
 
     const ico = btn.querySelector("i");
     if (scanRodando) {
@@ -1852,7 +1960,7 @@
           <button type="button" class="ext-sb-news-close" id="ext-sb-news-close"
                   title="Fechar">×</button>
           <h4>Novidades <span class="ext-sb-news-ver" id="ext-sb-news-ver"></span></h4>
-          <p class="ext-sb-news-sum">Conferência com itens Extra e verificação da conta Faturada.</p>
+          <p class="ext-sb-news-sum">Ocupação na conferência, ver confirmação e check-ins em ordem crescente.</p>
           <details class="ext-sb-news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="ext-sb-news-list"></ul>
@@ -2987,6 +3095,7 @@
     injetarToggleExtensao();
     atualizarBotaoToggle();
     aplicarEstadoExtensao();
+    configurarPreferenciasUI();
 
     // Conteúdo SPA trocou → reinjeta/atualiza (childList substitui innerHTML)
     const alvo = document.getElementById("conteudo-ajax")

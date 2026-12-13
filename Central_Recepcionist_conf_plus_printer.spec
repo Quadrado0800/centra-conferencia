@@ -5,7 +5,7 @@ a = Analysis(
     ['app.py'],
     pathex=[],
     binaries=[],
-    datas=[('templates', 'templates'), ('tools', 'tools')],
+    datas=[('templates', 'templates'), ('static', 'static'), ('tools', 'tools')],
     hiddenimports=['checkout_order'],
     hookspath=[],
     hooksconfig={},

@@ -23,6 +23,13 @@
   const TITULO   = "Central de Impressões";
   const PEND_KEY = "extCentralImpressoesPendente";
   const PREF_KEY = "ext_central_impressoes_config";
+  const UI_PREFS_KEY = "desbravador_ui_prefs_v1";
+  const UI_PREFS_PADRAO = {
+    mostrarCentral: true,
+    mostrarModoConferencia: true,
+    separarGrupo: false
+  };
+  let uiPrefs = { ...UI_PREFS_PADRAO };
   const DEBUG    = true;
   const log = (...a) => DEBUG && console.log("[Central]", ...a);
 
@@ -32,6 +39,10 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
+    "Ocupação: a janela de conferência agora mostra o tipo de faturamento da UH; Particular aparece destacado.",
+    "Central de Impressões: cada reserva ganhou o link “Ver confirmação”, que abre a confirmação em uma nova guia.",
+    "Relatório de check-ins em ordem crescente de UH.",
+    "Lista e impressão dos check-ins em ordem crescente, como os check-outs e os extratos.",
     "Conferência: os itens da conta Extra agora aparecem junto das comandas; os de hospedagem vêm com a etiqueta vermelha “⚠ VERIFICAR!”.",
     "Se houver item fora de diária na conta Faturada, a aba “Diárias faturadas” fica vermelha com ⚠ e o item ganha checkbox próprio para confirmação.",
     "“Marcar todas OK” marca apenas as comandas/extra; os itens da conta Faturada continuam exigindo verificação individual.",
@@ -47,15 +58,15 @@
     "Novidades em painel compacto, com prints e detalhes."
   ];
   const NOVIDADES_EXEMPLO =
-    "Na conferência, os itens da conta Extra aparecem junto das comandas e os de hospedagem pedem “⚠ VERIFICAR!”.\n" +
-    "Itens fora de diária na conta Faturada ficam na aba “Diárias faturadas”, com alerta vermelho e checkbox próprio.";
+    "A conferência mostra a Ocupação da UH — Faturado, Particular, Grupo ou Uso da casa.\n" +
+    "Na Central, o link “Ver confirmação” abre a confirmação da reserva em uma nova guia.";
 
   function versaoExtensao() {
     try {
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.4.0";
+    return "2.4.1";
   }
 
   function urlNovidade(arquivo) {
@@ -170,6 +181,10 @@
   }
 
   function injetarMenuItem() {
+    if (!uiPrefs.mostrarCentral) {
+      document.getElementById("ext-central-item")?.remove();
+      return false;
+    }
     const grupo = acharGrupoAtendimento();
     if (!grupo) return false;
     if (grupo.querySelector("#ext-central-menu")) {
@@ -321,6 +336,13 @@
     .reserva-so-info:hover{border-color:#cbb8ea;background:#faf8ff}
     .reserva-so-info input{accent-color:#6f42c1;transform:scale(1.05);margin:0;cursor:pointer}
     .reserva-so-info.ativa{background:#f4f0fb;border-color:#d8c9f0;color:#573a9e;font-weight:600}
+    .reserva-acoes{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto}
+    .reserva-confirmacao{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;
+      border:1px solid #cfe0f0;border-radius:999px;background:#f4f9fe;color:#2b6c9e;
+      font-size:11.5px;font-weight:600;text-decoration:none;white-space:nowrap;
+      transition:background .15s,border-color .15s,color .15s}
+    .reserva-confirmacao:hover{background:#e9f4fd;border-color:#9fc7e8;color:#1f5680}
+    .reserva-confirmacao:focus-visible{outline:2px solid rgba(6,132,198,.35);outline-offset:1px}
     .vazio{color:#9aa4ae;padding:14px 2px}
     .cafe{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin-top:12px}
     .cafe .box{border:1px solid #eef1f4;border-radius:6px;padding:12px}
@@ -395,7 +417,7 @@
         <div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
           <button class="news-close" id="news-close" type="button" title="Fechar">×</button>
           <h3 id="news-title">Novidades <span class="ver" id="news-version"></span></h3>
-          <p class="news-sum">Conferência com itens Extra e verificação da conta Faturada.</p>
+          <p class="news-sum">Ocupação na conferência, ver confirmação e check-ins em ordem crescente.</p>
           <details class="news-details">
             <summary>Ver todas as novidades</summary>
             <ul id="news-list"></ul>
@@ -781,10 +803,17 @@
             '<span><span class="rid">Reserva #' + x.id + "</span>" +
             '<div class="qs">Quartos: ' + ((x.quartos && x.quartos.length) ? x.quartos.join(", ") : "não informado") + "</div></span>" +
           "</label>" +
-          '<label class="reserva-so-info" title="Imprimir apenas o informativo desta reserva/grupo (sem confirmação nem ficha)">' +
-            '<input type="checkbox" class="chk-so-info" value="' + x.id + '">' +
-            "<span>Só informativo</span>" +
-          "</label>" +
+          '<div class="reserva-acoes">' +
+            '<label class="reserva-so-info" title="Imprimir apenas o informativo desta reserva/grupo (sem confirmação nem ficha)">' +
+              '<input type="checkbox" class="chk-so-info" value="' + x.id + '">' +
+              "<span>Só informativo</span>" +
+            "</label>" +
+            '<a class="reserva-confirmacao" href="/#/confirmacaoReserva/?idReserva=' +
+              encodeURIComponent(String(x.id)) + '" target="_blank" rel="noopener noreferrer"' +
+              ' title="Abrir a confirmação de reserva em uma nova guia"' +
+              ' aria-label="Ver confirmação da reserva ' + x.id + ' em uma nova guia">' +
+              "Ver confirmação ↗</a>" +
+          "</div>" +
         "</div>"
       ).join("") + "</div>";
 
@@ -895,7 +924,8 @@
           print_confirmation: true,
           print_ficha: $("opt-ficha").checked,
           print_informativos: $("opt-info").checked,
-          print_hold_seconds: parseInt($("opt-hold").value, 10) || 0
+          print_hold_seconds: parseInt($("opt-hold").value, 10) || 0,
+          separar_grupo: uiPrefs.separarGrupo === true
         });
 
         // 2) Só informativo (sem confirmação, sem ficha)
@@ -1130,9 +1160,37 @@ d.uh_amanha + " UHs | pax " + d.pax_amanha;
     return () => { clearTimeout(t); t = setTimeout(fn, ms); };
   }
 
+  function carregarUIPrefs() {
+    return new Promise(res => {
+      try {
+        chrome.storage.local.get([UI_PREFS_KEY], r => {
+          uiPrefs = { ...UI_PREFS_PADRAO, ...((r && r[UI_PREFS_KEY]) || {}) };
+          res(uiPrefs);
+        });
+      } catch (_) { res(uiPrefs); }
+    });
+  }
+
+  function aplicarPrefCentral() {
+    if (uiPrefs.mostrarCentral) injetarMenuItem();
+    else document.getElementById("ext-central-item")?.remove();
+  }
+
+  function configurarPreferenciasUI() {
+    carregarUIPrefs().then(aplicarPrefCentral);
+    try {
+      chrome.storage.onChanged?.addListener?.((changes, area) => {
+        if (area !== "local" || !changes[UI_PREFS_KEY]) return;
+        uiPrefs = { ...UI_PREFS_PADRAO, ...(changes[UI_PREFS_KEY].newValue || {}) };
+        aplicarPrefCentral();
+      });
+    } catch (_) {}
+  }
+
   function iniciar() {
     log("boot", location.href);
     injetarMenuItem();
+    configurarPreferenciasUI();
 
     // O SPA recria a barra lateral ao trocar de módulo → re-injeta.
     const obs = new MutationObserver(debounce(() => {

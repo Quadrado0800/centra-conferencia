@@ -26,13 +26,14 @@ Esse ficheiro traz tudo dentro (aplicação, launcher, extensão e CRX), por iss
 
 ## Antes de compilar: subir a versão
 
-Se alterou **a extensão** (qualquer ficheiro em
-`CRM-LIKE_conference/desbravador-conferencia`), suba o campo `version` em
-`CRM-LIKE_conference/desbravador-conferencia/manifest.json` **antes** de compilar.
+Toda release que altere a extensão ou o aplicativo precisa subir o campo
+`version` em `CRM-LIKE_conference/desbravador-conferencia/manifest.json`
+**antes** de compilar.
 
-O Chrome descarta uma atualização cuja versão não seja superior à instalada. Se
-publicar ficheiros diferentes com a mesma versão, todas as máquinas já
-instaladas **ignoram a alteração em silêncio**. Por isso o build recusa:
+O Chrome descarta uma atualização cuja versão não seja superior à instalada, e
+o updater recusa `release.version <= installed_version`. Se publicar ficheiros
+diferentes com a mesma versão, todas as máquinas já instaladas **ignoram a
+alteração em silêncio**. Por isso o build recusa:
 
 ```
 [ext] ERRO: a extensão mudou mas continua na versão 2.1.3.
@@ -42,8 +43,21 @@ instaladas **ignoram a alteração em silêncio**. Por isso o build recusa:
 Essa mesma versão é a que aparece em Programas e Funcionalidades e no nome da
 extensão, ou seja, é a versão da **release** inteira.
 
-Não é preciso subir a versão se apenas mexeu em `app.py`, no
-`installer/launcher.py` ou no `.iss`.
+### Como numerar
+
+- **Patch (`2.4.x`)** — correções e adições pequenas, uma de cada vez. É o padrão.
+- **Minor (`2.5.0`)** — conjunto maior de funcionalidades.
+- **Major (`3.0.0`)** — mudança incompatível, inclusive troca do ID/chave da extensão.
+
+**Nunca diminua a versão.** Como `2.4.0` já foi publicado, a próxima release é
+`2.4.1` (ou superior). `2.3.x` seria menor que a versão instalada e não
+atualizaria nenhuma máquina.
+
+Não existe release "só do app" sem subir a versão: a versão da release é a
+mesma do manifest e é o que o updater compara. Mesmo que mexa apenas em
+`app.py`, `launcher.py` ou no `.iss`, suba o patch (`2.4.1`, `2.4.2`, ...)
+para a atualização ser entregue. Separar a versão do app da versão da extensão
+é uma correção planejada na auditoria (P0-14).
 
 ---
 
@@ -102,8 +116,8 @@ Suba a versão em `CRM-LIKE_conference/desbravador-conferencia/manifest.json`,
 gere um commit e publique uma tag correspondente:
 
 ```powershell
-git tag v2.4.0
-git push origin v2.4.0
+git tag v2.4.1
+git push origin v2.4.1
 ```
 
 O workflow `.github/workflows/release.yml` compila o instalador em Windows,

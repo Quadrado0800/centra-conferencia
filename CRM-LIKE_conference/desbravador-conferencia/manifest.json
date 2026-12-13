@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Central do recepcionista",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Central do recepcionista — conferência de comandas no Mapa de UHs e Central de Impressões integrada como tela nativa do Desbravador.",
   "author": "Uso interno",
   "permissions": ["storage", "cookies", "browsingData"],
@@ -51,6 +51,7 @@
   ],
   "action": {
     "default_title": "Central do recepcionista",
+    "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

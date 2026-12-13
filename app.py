@@ -188,6 +188,7 @@ def get_print_settings(overrides=None):
         "print_confirmation": overrides.get("print_confirmation", PRINT_CONFIRMATION),
         "print_ficha": overrides.get("print_ficha", PRINT_FICHA_HOSPEDES),
         "print_informativos": overrides.get("print_informativos", PRINT_INFORMATIVOS),
+        "separar_grupo": overrides.get("separar_grupo", False),
     }
 
 BASE_URL="https://desbravadorweb.com.br"
@@ -324,7 +325,7 @@ def baixar_relatorio_checkin_dia(session):
         ("pessoaTitular.razaoNome", ""),
         ("dataInicio", data),
         ("dataFim", data),
-        ("ordenacao", "RESERVA"),
+        ("ordenacao", "UH"),
         ("exibirHospedeClassificacao", "on"),
         ("listarObservacaoDosHospedes", "on"),
         ("listarObservacaoPublicaDaHospedagem", "on"),
@@ -549,12 +550,29 @@ def get_reservas(session):
     r.raise_for_status()
     return r.json()
 
+def _numero_uh_reserva(quartos):
+    """Menor número de UH da reserva; usado para ordenar os check-ins."""
+    numeros=[]
+    for uh in quartos or []:
+        m=re.search(r"\d+", str(uh or ""))
+        if m:
+            numeros.append(int(m.group()))
+    return min(numeros) if numeros else None
+
+
+def _chave_ordem_reserva(reserva):
+    numero = _numero_uh_reserva(reserva.get("quartos"))
+    return (0, numero) if numero is not None else (1, 0)
+
+
 def extrair_dados(data):
     reservas=[]
     for item in data.get("data",[]):
         hospedagens=item.get("details",{}).get("hospedagens",[])
         quartos=[h["abreviaturaUh"] for h in hospedagens if h.get("abreviaturaUh")]
         reservas.append({"id":item["id"],"quartos":quartos})
+    # A lista de check-ins segue a UH crescente, como os relatórios.
+    reservas.sort(key=_chave_ordem_reserva)
     return reservas
 
 def listar_reservas_atuais():
@@ -625,6 +643,569 @@ def filtrar_pdf_confirmacao(pdf_path):
     documento.close()
 
     return arquivo_filtrado
+
+
+# ============================================================
+# CONFIRMAÇÃO POR UH (reservas de grupo / múltiplas UHs)
+# ============================================================
+
+CONFIRMACAO_PAGE_W = 842.0
+CONFIRMACAO_PAGE_H = 595.0
+CONFIRMACAO_ESCALA = 2.5
+
+
+def _brl_para_float(valor):
+    if valor is None:
+        return 0.0
+    texto = re.sub(r"[^\d,.-]", "", str(valor))
+    if not texto:
+        return 0.0
+    if "," in texto and "." in texto:
+        texto = texto.replace(".", "").replace(",", ".")
+    else:
+        texto = texto.replace(",", ".")
+    try:
+        return float(texto)
+    except ValueError:
+        return 0.0
+
+
+def _formatar_brl(valor):
+    texto = f"{abs(float(valor)):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return ("-" if valor < 0 else "") + "R$ " + texto
+
+
+def _parse_tabela_quarto_confirmacao(texto):
+    """Lê as 10 linhas da tabela de uma UH no relatório de confirmação."""
+    linhas = [linha.strip() for linha in texto.splitlines() if linha.strip()]
+    if len(linhas) < 10:
+        return None
+    if not (re.match(r"^\d{2}/\d{2}/\d{2}$", linhas[0]) and re.match(r"^\d{2}/\d{2}/\d{2}$", linhas[1])):
+        return None
+    if not linhas[2].isdigit() or not linhas[3].isdigit():
+        return None
+    if not re.match(r"^[0-9A-Za-z-]{1,8}$", linhas[4]):
+        return None
+    return {
+        "data_in": linhas[0],
+        "data_out": linhas[1],
+        "noites": int(linhas[2]),
+        "qtd_uhs": int(linhas[3]),
+        "uh": linhas[4],
+        "tipo_uh": linhas[5],
+        "total": _brl_para_float(linhas[6]),
+        "diferenca": _brl_para_float(linhas[7]),
+        "adiantamento": _brl_para_float(linhas[8]),
+        "situacao": linhas[9],
+    }
+
+
+def _parse_pax_confirmacao(texto):
+    m = re.search(
+        r"PAX\s+(\d+)\s+Pax\s+Pagante\s+(\d+)\s+Pax\s+Free\s*-\s*Total:(\d+)",
+        texto,
+        re.I,
+    )
+    if m:
+        return int(m.group(3))
+    m = re.search(r"Total:(\d+)", texto)
+    return int(m.group(1)) if m else 0
+
+
+def _valor_apos_rotulo_confirmacao(texto, rotulo_regex, numero=False):
+    m = re.search(rotulo_regex + r"\s*((?:R\$\s*)?[\d.,]+)", texto, re.I)
+    if not m:
+        return None
+    valor = m.group(1).strip()
+    if numero:
+        try:
+            return int(re.sub(r"\D", "", valor))
+        except ValueError:
+            return None
+    return _brl_para_float(valor)
+
+
+def _extrair_totais_confirmacao(texto):
+    return {
+        "uhs": _valor_apos_rotulo_confirmacao(texto, r"Total de UHs", numero=True),
+        "pax": _valor_apos_rotulo_confirmacao(texto, r"Total de PAX", numero=True),
+        "diarias": _valor_apos_rotulo_confirmacao(texto, r"Total em di.{1,4}rias"),
+        "diferenca": _valor_apos_rotulo_confirmacao(texto, r"Total diferen.{1,4}a em di.{1,4}rias"),
+        "adiantamento": _valor_apos_rotulo_confirmacao(texto, r"Total de adiantamentos confirmados"),
+        "total_reserva": _valor_apos_rotulo_confirmacao(texto, r"Total da Reserva"),
+        "restante": _valor_apos_rotulo_confirmacao(texto, r"Total Restante"),
+    }
+
+
+def _inicia_secao_confirmacao(texto):
+    """Blocos que não pertencem à linha da UH (totais, termos, etc.)."""
+    inicio = texto.strip()
+    if not inicio:
+        return False
+    return inicio.startswith((
+        "Total",
+        "Informa",
+        "*",
+        "LOCALIZA",
+        "RESERVAS",
+        "FAÇA UM PIX",
+        "FA�A UM PIX",
+        "FACA UM PIX",
+        "CNPJ",
+        "POL",
+        "Parcelamento",
+        "BANCO",
+        "AG:",
+        "Cc:",
+        "No ato",
+        "Uso de m",
+        "Check-in",
+    ))
+
+
+def _extrair_quartos_confirmacao(documento):
+    """Encontra cada linha de UH e a faixa vertical ocupada por ela."""
+    quartos = []
+    for numero_pagina in range(documento.page_count):
+        pagina = documento[numero_pagina]
+        blocos = list(pagina.get_text("blocks"))
+        tabelas = []
+        for bloco in blocos:
+            info = _parse_tabela_quarto_confirmacao(bloco[4])
+            if info:
+                tabelas.append({"bbox": bloco[:4], "info": info})
+        tabelas.sort(key=lambda item: item["bbox"][0])
+
+        # A faixa da UH pode terminar antes de um bloco de totais ou de
+        # termos que fica na mesma página. O QR do FNRH é uma imagem e
+        # também precisa entrar no recorte.
+        imagens_pagina = []
+        for imagem in pagina.get_images(full=True):
+            try:
+                imagens_pagina.extend(pagina.get_image_rects(imagem[0]))
+            except Exception:
+                pass
+
+        for indice, tabela in enumerate(tabelas):
+            inicio = max(0.0, tabela["bbox"][0] - 2.0)
+            if indice + 1 < len(tabelas):
+                limite = tabelas[indice + 1]["bbox"][0] - 2.0
+            else:
+                limite = 550.0
+            if limite <= inicio:
+                limite = inicio + 20.0
+
+            # A confirmação é impressa com rotação de 90°: o x do bloco
+            # vira a posição vertical na página exibida.
+            blocos_coluna = sorted(
+                [
+                    bloco for bloco in blocos
+                    if bloco[0] >= inicio and bloco[0] < limite and bloco[0] < 550.0
+                ],
+                key=lambda item: item[0],
+            )
+            blocos_quarto = []
+            limite_secao = limite
+            for bloco in blocos_coluna:
+                if _inicia_secao_confirmacao(bloco[4]):
+                    limite_secao = min(limite_secao, bloco[0] - 2.0)
+                    break
+                blocos_quarto.append(bloco)
+
+            max_texto = max(
+                [bloco[2] for bloco in blocos_quarto] + [tabela["bbox"][2]]
+            )
+            max_imagem = max(
+                [
+                    retangulo.x1 for retangulo in imagens_pagina
+                    if retangulo.x0 >= inicio and retangulo.x0 < limite
+                    and retangulo.x0 < 550.0
+                ] + [0.0]
+            )
+            max_x1 = max(max_texto, max_imagem)
+            fim = min(
+                550.0,
+                limite_secao,
+                max(inicio + 30.0, max_x1 + 3.0),
+            )
+            texto_coluna = "\n".join(
+                bloco[4] for bloco in sorted(blocos_quarto, key=lambda item: item[1])
+            )
+            quartos.append({
+                "pagina": numero_pagina,
+                "inicio": inicio,
+                "fim": fim,
+                "info": tabela["info"],
+                "texto_coluna": texto_coluna,
+                "pax": _parse_pax_confirmacao(texto_coluna),
+                "ordem_relatorio": len(quartos),
+            })
+    return quartos
+
+
+def _localizar_faixa_totais_confirmacao(documento):
+    """Localiza o bloco oficial de totais do grupo no relatório."""
+    melhor = None
+    for numero_pagina in range(documento.page_count):
+        pagina = documento[numero_pagina]
+        blocos = []
+        for bloco in pagina.get_text("blocks"):
+            texto = bloco[4].strip()
+            if texto.startswith((
+                "Total de UHs",
+                "Total de PAX",
+                "Total em di",
+                "Total diferen",
+                "Total de adiantamentos",
+                "Total Restante",
+                "Total da Reserva",
+            )):
+                blocos.append(bloco)
+        if not blocos:
+            continue
+        if melhor is None or len(blocos) > len(melhor["blocos"]):
+            melhor = {
+                "pagina": numero_pagina,
+                "y0": max(0.0, min(bloco[0] for bloco in blocos) - 4.0),
+                "y1": min(550.0, max(bloco[2] for bloco in blocos) + 4.0),
+                "blocos": blocos,
+            }
+    return melhor
+
+
+def _desenhar_totais_grupo_confirmacao(pagina, y, totais):
+    """Fallback: desenha os totais do grupo se o bloco original não existir."""
+    cor_rotulo = (0.44, 0.44, 0.44)
+    cor_valor = (0.08, 0.08, 0.08)
+
+    def formatar(valor, numero=False):
+        if valor is None:
+            return "—"
+        if numero:
+            return str(valor)
+        return _formatar_brl(valor)
+
+    linhas_esquerda = [
+        ("Total de UHs", formatar(totais.get("uhs"), numero=True)),
+        ("Total de PAX", formatar(totais.get("pax"), numero=True)),
+        ("Total em diárias", formatar(totais.get("diarias"))),
+        ("Total diferença em diárias", formatar(totais.get("diferenca"))),
+    ]
+    linhas_direita = [
+        ("Total da Reserva", formatar(totais.get("total_reserva"))),
+        ("Adiantamentos confirmados", formatar(totais.get("adiantamento"))),
+        (None, None),
+        ("Total Restante", formatar(totais.get("restante"))),
+    ]
+
+    for pos, (rotulo, valor) in enumerate(linhas_esquerda):
+        y_linha = y + pos * 15
+        pagina.insert_text(
+            (160, y_linha), rotulo,
+            fontname="heit", fontsize=8.0, color=cor_rotulo,
+        )
+        _texto_direita_confirmacao(
+            pagina, 300, y_linha, valor, "hebo", 8.5, cor_valor
+        )
+
+    for pos, (rotulo, valor) in enumerate(linhas_direita):
+        if rotulo is None:
+            continue
+        y_linha = y + (0 if pos == 0 else (15 if pos == 1 else 45))
+        pagina.insert_text(
+            (408, y_linha), rotulo,
+            fontname="heit", fontsize=8.0, color=cor_rotulo,
+        )
+        _texto_direita_confirmacao(
+            pagina, 600, y_linha, valor, "hebo", 8.5, cor_valor
+        )
+
+
+def _chave_uh_confirmacao(uh):
+    partes = re.findall(r"\d+|\D+", str(uh))
+    return tuple((0, int(parte)) if parte.isdigit() else (1, parte.upper()) for parte in partes)
+
+
+def _quartos_ativos_confirmacao(quartos_todos):
+    """Remove linhas sem UH e UHs canceladas; devolve a lista ordenada."""
+    quartos_validos = [
+        q for q in quartos_todos
+        if str(q["info"]["uh"]).strip() not in ("", "-")
+    ]
+    sem_uh = len(quartos_todos) - len(quartos_validos)
+
+    quartos = [
+        q for q in quartos_validos
+        if "cancel" not in str(q["info"]["situacao"]).lower()
+    ]
+    cancelados = len(quartos_validos) - len(quartos)
+
+    quartos.sort(
+        key=lambda q: (
+            _chave_uh_confirmacao(q["info"]["uh"]),
+            q["info"]["data_in"],
+            q["ordem_relatorio"],
+        )
+    )
+    return quartos, cancelados, sem_uh
+
+
+def listar_uhs_ativas_confirmacao(pdf_path):
+    """Lista as UHs ativas de uma confirmação já baixada, em ordem crescente."""
+    documento = fitz.open(pdf_path)
+    try:
+        quartos_todos = _extrair_quartos_confirmacao(documento)
+        if not quartos_todos:
+            return []
+        quartos, _, _ = _quartos_ativos_confirmacao(quartos_todos)
+        return [q["info"]["uh"] for q in quartos]
+    finally:
+        documento.close()
+
+
+def _texto_direita_confirmacao(pagina, x_direita, y, texto, fonte, tamanho, cor):
+    largura = fitz.get_text_length(texto, fontname=fonte, fontsize=tamanho)
+    pagina.insert_text(
+        (x_direita - largura, y),
+        texto,
+        fontname=fonte,
+        fontsize=tamanho,
+        color=cor,
+    )
+
+
+def gerar_confirmacoes_por_quarto(pdf_path, reserva_id, quartos_esperados=None):
+    """Gera um PDF de confirmação por UH, preservando cabeçalho e linha da UH.
+
+    Para uma reserva de uma única UH sem grupo, devolve o filtro já existente,
+    mantendo exatamente o documento que a recepção já conhece.
+    """
+    pdf_path = Path(pdf_path)
+    documento = fitz.open(pdf_path)
+    gerados = []
+
+    try:
+        pagina1 = documento[0]
+        texto_pagina1 = pagina1.get_text("text")
+        texto_completo = "\n".join(
+            pagina.get_text("text") for pagina in documento
+        )
+
+        m_tipo = re.search(r"Tipo de faturamento\s+([^\n]+)", texto_pagina1, re.I)
+        tipo_faturamento = (m_tipo.group(1).strip() if m_tipo else "")
+        if not tipo_faturamento:
+            m_tipo = re.search(r"Tipo de faturamento\s+([^\n]+)", texto_completo, re.I)
+            tipo_faturamento = (m_tipo.group(1).strip() if m_tipo else "")
+        eh_grupo = tipo_faturamento.upper().startswith("GRUPO")
+
+        quartos_todos = _extrair_quartos_confirmacao(documento)
+        if not quartos_todos:
+            raise RuntimeError("Não foi possível encontrar as UHs no PDF de confirmação.")
+
+        # Linhas sem UH e UHs canceladas não devem gerar via.
+        quartos, cancelados, sem_uh = _quartos_ativos_confirmacao(quartos_todos)
+        if sem_uh:
+            print(f"[confirmacao] {sem_uh} linha(s) sem UH ignorada(s).")
+        if cancelados:
+            print(f"[confirmacao] {cancelados} UH(s) cancelada(s) ignorada(s).")
+        if not quartos:
+            raise RuntimeError("A confirmação não contém UHs ativas para imprimir.")
+
+        if quartos_esperados is not None and len(quartos_todos) != len(quartos_esperados):
+            print(
+                f"[confirmacao] PDF contém {len(quartos_todos)} UH(s) no relatório "
+                f"({len(quartos)} ativa(s)); API informa {len(quartos_esperados)}."
+            )
+
+        # Uma única UH fora de grupo continua no formato oficial já usado.
+        if len(quartos_todos) == 1 and not eh_grupo:
+            filtrado = filtrar_pdf_confirmacao(pdf_path)
+            info = quartos[0]["info"]
+            return [{
+                "path": filtrado,
+                "uh": info["uh"],
+                "rotulo": f"UH {info['uh']}",
+                "indice": 1,
+                "total": 1,
+            }]
+
+        totais = _extrair_totais_confirmacao(texto_completo)
+
+        # A altura do cabeçalho varia quando o titular ocupa duas linhas
+        # (comum em grupos). Localiza a faixa real dos títulos da tabela
+        # em vez de assumir sempre a posição 214/226.
+        cabecalho_tabela_y0, cabecalho_tabela_y1 = 214.0, 226.0
+        for bloco in pagina1.get_text("blocks"):
+            texto_bloco = bloco[4]
+            if (
+                "Data In" in texto_bloco
+                and "Data Out" in texto_bloco
+                and "Qtde UHs" in texto_bloco
+            ):
+                y0_bloco = float(bloco[0])
+                y1_bloco = float(bloco[2])
+                if 150.0 <= y0_bloco <= 300.0 and y1_bloco > y0_bloco:
+                    cabecalho_tabela_y0 = y0_bloco
+                    cabecalho_tabela_y1 = y1_bloco
+                break
+
+        altura_cabecalho = max(100.0, cabecalho_tabela_y0)
+        altura_cabecalho_tabela = max(8.0, cabecalho_tabela_y1 - cabecalho_tabela_y0)
+        cabecalho = pagina1.get_pixmap(
+            clip=fitz.Rect(0, 0, CONFIRMACAO_PAGE_W, altura_cabecalho),
+            matrix=fitz.Matrix(CONFIRMACAO_ESCALA, CONFIRMACAO_ESCALA),
+            alpha=False,
+        )
+        cabecalho_tabela = pagina1.get_pixmap(
+            clip=fitz.Rect(0, cabecalho_tabela_y0, CONFIRMACAO_PAGE_W, cabecalho_tabela_y1),
+            matrix=fitz.Matrix(CONFIRMACAO_ESCALA, CONFIRMACAO_ESCALA),
+            alpha=False,
+        )
+
+        # O fim da confirmação (totais do grupo) é o mesmo em todas as vias.
+        faixa_totais = _localizar_faixa_totais_confirmacao(documento)
+        imagem_totais = None
+        altura_totais = 68.0
+        if faixa_totais:
+            pagina_totais = documento[faixa_totais["pagina"]]
+            imagem_totais = pagina_totais.get_pixmap(
+                clip=fitz.Rect(0, faixa_totais["y0"], CONFIRMACAO_PAGE_W, faixa_totais["y1"]),
+                matrix=fitz.Matrix(CONFIRMACAO_ESCALA, CONFIRMACAO_ESCALA),
+                alpha=False,
+            )
+            altura_totais = faixa_totais["y1"] - faixa_totais["y0"]
+
+        total_geral = len(quartos)
+        contagem_uh = {}
+        for quarto in quartos:
+            uh_quarto = quarto["info"]["uh"]
+            contagem_uh[uh_quarto] = contagem_uh.get(uh_quarto, 0) + 1
+
+        for indice, quarto in enumerate(quartos, start=1):
+            info = quarto["info"]
+            periodo_uh = ""
+            if contagem_uh.get(info["uh"], 0) > 1:
+                periodo_uh = f" — {info['data_in']} a {info['data_out']}"
+            pagina_origem = documento[quarto["pagina"]]
+            imagem_quarto = pagina_origem.get_pixmap(
+                clip=fitz.Rect(0, quarto["inicio"], CONFIRMACAO_PAGE_W, quarto["fim"]),
+                matrix=fitz.Matrix(CONFIRMACAO_ESCALA, CONFIRMACAO_ESCALA),
+                alpha=False,
+            )
+
+            novo = fitz.open()
+            caminho = None
+            try:
+                pagina = novo.new_page(width=CONFIRMACAO_PAGE_W, height=CONFIRMACAO_PAGE_H)
+                pagina.insert_image(
+                    fitz.Rect(0, 0, CONFIRMACAO_PAGE_W, altura_cabecalho),
+                    pixmap=cabecalho,
+                )
+
+                # Título simples no espaço em branco do topo, sem faixa.
+                if eh_grupo or total_geral > 1:
+                    titulo_topo = f"GRUPO ({indice}/{total_geral})"
+                    cor_titulo = (0.70, 0.12, 0.10)
+                else:
+                    titulo_topo = f"CONFIRMAÇÃO INDIVIDUAL ({indice}/{total_geral})"
+                    cor_titulo = (0.10, 0.30, 0.75)
+
+                tamanho_titulo = 12.0
+                while tamanho_titulo > 8.0 and fitz.get_text_length(
+                    titulo_topo, fontname="hebo", fontsize=tamanho_titulo
+                ) > 760:
+                    tamanho_titulo -= 0.5
+                largura_titulo = fitz.get_text_length(
+                    titulo_topo, fontname="hebo", fontsize=tamanho_titulo
+                )
+                pagina.insert_text(
+                    ((CONFIRMACAO_PAGE_W - largura_titulo) / 2, 16),
+                    titulo_topo,
+                    fontname="hebo",
+                    fontsize=tamanho_titulo,
+                    color=cor_titulo,
+                )
+
+                y_tabela = altura_cabecalho
+                pagina.insert_image(
+                    fitz.Rect(0, y_tabela, CONFIRMACAO_PAGE_W, y_tabela + altura_cabecalho_tabela),
+                    pixmap=cabecalho_tabela,
+                )
+                y_quarto = y_tabela + altura_cabecalho_tabela + 2
+
+                altura_max = max(100.0, 535.0 - y_quarto - 12.0 - altura_totais)
+                altura_quarto = min(quarto["fim"] - quarto["inicio"], altura_max)
+                pagina.insert_image(
+                    fitz.Rect(0, y_quarto, CONFIRMACAO_PAGE_W, y_quarto + altura_quarto),
+                    pixmap=imagem_quarto,
+                )
+
+                y_totais = y_quarto + altura_quarto + 12.0
+                if imagem_totais is not None:
+                    pagina.insert_image(
+                        fitz.Rect(0, y_totais, CONFIRMACAO_PAGE_W, y_totais + altura_totais),
+                        pixmap=imagem_totais,
+                    )
+                else:
+                    _desenhar_totais_grupo_confirmacao(pagina, y_totais, totais)
+
+                pagina.draw_line(
+                    fitz.Point(20, 556),
+                    fitz.Point(CONFIRMACAO_PAGE_W - 20, 556),
+                    color=(0.78, 0.78, 0.78),
+                    width=0.5,
+                )
+                rotulo_confirmacao = (
+                    "Confirmação de grupo"
+                    if (eh_grupo or total_geral > 1)
+                    else "Confirmação individual"
+                )
+                pagina.insert_text(
+                    (20, 570),
+                    f"{rotulo_confirmacao} — Reserva #{reserva_id} — UH {info['uh']} "
+                    f"({indice}/{total_geral}){periodo_uh}",
+                    fontname="helv",
+                    fontsize=7.4,
+                    color=(0.45, 0.45, 0.45),
+                )
+                _texto_direita_confirmacao(
+                    pagina, CONFIRMACAO_PAGE_W - 20, 570,
+                    "Página 1 de 1", "helv", 7.4, (0.45, 0.45, 0.45),
+                )
+
+                nome = (
+                    f"temp_confirmacao_{secure_filename(str(reserva_id))}_"
+                    f"{secure_filename(str(info['uh']))}_{indice}.pdf"
+                )
+                caminho = get_temp_dir() / nome
+                novo.save(caminho, garbage=3, deflate=True)
+                gerados.append({
+                    "path": caminho,
+                    "uh": info["uh"],
+                    "rotulo": f"UH {info['uh']} ({indice}/{total_geral}){periodo_uh}",
+                    "indice": indice,
+                    "total": total_geral,
+                })
+            except Exception:
+                if caminho is not None:
+                    try:
+                        caminho.unlink()
+                    except OSError:
+                        pass
+                raise
+            finally:
+                novo.close()
+
+        return gerados
+    except Exception:
+        for item in gerados:
+            try:
+                item["path"].unlink()
+            except OSError:
+                pass
+        raise
+    finally:
+        documento.close()
 
 def _normalize_printer_name(item):
     if isinstance(item, (tuple, list)):
@@ -834,51 +1415,131 @@ def imprimir_checkin(reserva, printer_name=None, print_settings=None):
     session=build_session()
     quantidade=1 if len(quartos)>2 else max(len(quartos),1)
     impressos=[]
-    for _ in range(quantidade):
-        if settings["print_ficha"]:
-            imprimir_docx(opcional(FICHA_HOSPEDES_PATH,"Ficha_Hospedagem"), printer_name=printer_name)
-            impressos.append("Ficha_Hospedagem")
-        if settings["print_informativos"]:
-            quarto = quartos[_] if _ < len(quartos) else quartos[0]
-            informativo = obter_informativo(quarto)
 
-            imprimir_docx(
-                opcional(informativo, "Informativo"),
-                printer_name=printer_name
-            )
+    if not settings["separar_grupo"]:
+        # Modelo antigo: ficha/informativo como sempre e uma confirmação
+        # completa do grupo. Com duas UHs, imprime o informativo da maior
+        # para a menor para a pilha final ficar crescente.
+        quartos_info = quartos
+        if 1 < len(quartos) <= 2:
+            quartos_info = sorted(quartos, key=_chave_uh_confirmacao, reverse=True)
 
-            impressos.append(f"Informativo - Quarto {quarto}")
+        for _ in range(quantidade):
+            if settings["print_ficha"]:
+                imprimir_docx(opcional(FICHA_HOSPEDES_PATH,"Ficha_Hospedagem"), printer_name=printer_name)
+                impressos.append("Ficha_Hospedagem")
+            if settings["print_informativos"]:
+                quarto = quartos_info[_] if _ < len(quartos_info) else quartos_info[0]
+                informativo = obter_informativo(quarto)
+
+                imprimir_docx(
+                    opcional(informativo, "Informativo"),
+                    printer_name=printer_name
+                )
+
+                impressos.append(f"Informativo - Quarto {quarto}")
+
         if settings["print_confirmation"]:
             pdf = None
-            pdf_filtrado = None
+            confirmacoes = []
+            alguma_impressa = False
 
             try:
-                # 1. Baixa a confirmação original
                 pdf = baixar_pdf(session, reserva["id"])
-
-                # 2. Filtra as páginas indesejadas
                 pdf_filtrado = filtrar_pdf_confirmacao(pdf)
+                confirmacoes = [{"path": pdf_filtrado}]
+                quantidade_confirmacao = 1 if len(quartos) > 2 else max(len(quartos), 1)
 
-                # 3. Imprime o PDF filtrado
-                imprimir_pdf(pdf_filtrado)
-
-                impressos.append(f"Confirmação #{reserva['id']}")
+                for _ in range(quantidade_confirmacao):
+                    imprimir_pdf(pdf_filtrado)
+                    alguma_impressa = True
+                    impressos.append(f"Confirmação #{reserva['id']}")
 
             finally:
-                # Remove o PDF original
+                if alguma_impressa:
+                    time.sleep(hold_seconds)
+                for confirmacao in confirmacoes:
+                    try:
+                        confirmacao["path"].unlink()
+                    except OSError:
+                        pass
                 if pdf and pdf.exists():
                     try:
-                        time.sleep(hold_seconds)
                         pdf.unlink()
                     except OSError:
                         pass
 
-                # Remove o PDF filtrado
-                if pdf_filtrado and pdf_filtrado.exists():
-                    try:
-                        pdf_filtrado.unlink()
-                    except OSError:
-                        pass
+        return {"reserva_id":reserva["id"],"quartos":quartos,"impressos":impressos}
+
+    # Modelo novo: uma confirmação por UH ativa. Com informativos ligados,
+    # imprime o informativo de cada UH junto da respetiva confirmação.
+    pdf = None
+    confirmacoes = []
+    alguma_impressa = False
+
+    try:
+        for _ in range(quantidade):
+            if settings["print_ficha"]:
+                imprimir_docx(opcional(FICHA_HOSPEDES_PATH,"Ficha_Hospedagem"), printer_name=printer_name)
+                impressos.append("Ficha_Hospedagem")
+
+        if settings["print_confirmation"] or settings["print_informativos"]:
+            pdf = baixar_pdf(session, reserva["id"])
+
+        if settings["print_confirmation"]:
+            confirmacoes = gerar_confirmacoes_por_quarto(
+                pdf, reserva["id"], quartos
+            )
+
+            # A lista gerada está em UH crescente. Imprimir da maior para a
+            # menor deixa a pilha final em ordem crescente.
+            uhs_com_informativo = set()
+            for confirmacao in reversed(confirmacoes):
+                if settings["print_informativos"]:
+                    uh = confirmacao["uh"]
+                    if uh not in uhs_com_informativo:
+                        uhs_com_informativo.add(uh)
+                        imprimir_docx(
+                            opcional(obter_informativo(uh), "Informativo"),
+                            printer_name=printer_name
+                        )
+                        impressos.append(f"Informativo - Quarto {uh}")
+
+                imprimir_pdf(confirmacao["path"])
+                alguma_impressa = True
+                impressos.append(
+                    f"Confirmação #{reserva['id']} - {confirmacao['rotulo']}"
+                )
+
+        elif settings["print_informativos"]:
+            # "Só informativo": usa as UHs ativas do PDF, não as canceladas.
+            uhs_ativas = listar_uhs_ativas_confirmacao(pdf)
+            uhs_com_informativo = set()
+            for uh in reversed(uhs_ativas):
+                if uh in uhs_com_informativo:
+                    continue
+                uhs_com_informativo.add(uh)
+                imprimir_docx(
+                    opcional(obter_informativo(uh), "Informativo"),
+                    printer_name=printer_name
+                )
+                alguma_impressa = True
+                impressos.append(f"Informativo - Quarto {uh}")
+
+    finally:
+        if alguma_impressa:
+            time.sleep(hold_seconds)
+        for confirmacao in confirmacoes:
+            try:
+                confirmacao["path"].unlink()
+            except OSError:
+                pass
+        if pdf and pdf.exists():
+            try:
+                pdf.unlink()
+            except OSError:
+                pass
+
     return {"reserva_id":reserva["id"],"quartos":quartos,"impressos":impressos}
 
 @app.get("/")
@@ -957,7 +1618,15 @@ def imprimir_lote():
         impressos=[]
         erros=[]
 
-        for reserva_id in ids:
+        # A impressora empilha o último trabalho no topo. Imprime a maior UH
+        # primeiro para que a pilha final fique em ordem crescente, como nos
+        # extratos.
+        def chave_impressao(reserva_id):
+            reserva = mapa.get(str(reserva_id))
+            numero = _numero_uh_reserva(reserva.get("quartos") if reserva else None)
+            return (0, -numero) if numero is not None else (1, 0)
+
+        for reserva_id in sorted(ids, key=chave_impressao):
             chave=str(reserva_id)
             reserva=mapa.get(chave)
             if reserva is None:
@@ -968,6 +1637,10 @@ def imprimir_lote():
                 impressos.append(imprimir_checkin(reserva, printer_name=printer_name, print_settings=body))
             except Exception as e:
                 erros.append({"id":chave,"error":str(e)})
+
+        # A resposta fica em UH crescente, ainda que os trabalhos tenham sido
+        # enviados da maior para a menor para a pilha final ficar crescente.
+        impressos.sort(key=_chave_ordem_reserva)
 
         return jsonify(ok=not erros,printed=impressos,errors=erros,count=len(impressos))
     except Exception as e:
@@ -1018,6 +1691,9 @@ def imprimir_informativos():
             count=0,
         ), 400
 
+    # Imprime a maior UH primeiro; a pilha final fica em ordem crescente.
+    limpos = _ordenar_por_uh(limpos)
+
     impressos = []
     for numero in limpos:
         try:
@@ -1026,6 +1702,8 @@ def imprimir_informativos():
             impressos.append(numero)
         except Exception as e:
             erros.append({"uh": numero, "error": str(e)})
+
+    impressos = _ordenar_por_uh(impressos, descending=False)
 
     return jsonify(
         ok=not erros,

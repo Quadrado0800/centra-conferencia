@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Central do Recepcionista</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      width: 300px;
+      margin: 0;
+      padding: 0;
+      font-family: Roboto, "Segoe UI", Arial, sans-serif;
+      font-size: 13px;
+      color: #2f3a45;
+      background: #fff;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 15px 11px;
+      background: #f7f9fb;
+      border-bottom: 1px solid #e6ebf0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      color: #1f2d3a;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #0684c6;
+      box-shadow: 0 0 0 3px rgba(6, 132, 198, .14);
+      flex: 0 0 auto;
+    }
+    .ver {
+      font-size: 11px;
+      color: #72808d;
+      white-space: nowrap;
+    }
+    main { padding: 5px 0; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 15px;
+      cursor: pointer;
+      border-bottom: 1px solid #f0f3f6;
+    }
+    .row:last-child { border-bottom: 0; }
+    .row:hover { background: #f8fbfd; }
+    .txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .txt b { font-size: 13px; font-weight: 600; color: #22303d; }
+    .txt small { font-size: 11.5px; color: #6c7a87; line-height: 1.35; }
+    .switch {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 40px;
+      height: 23px;
+      margin: 0;
+      flex: 0 0 auto;
+      border-radius: 999px;
+      background: #cbd5df;
+      position: relative;
+      cursor: pointer;
+      transition: background .16s ease;
+      outline: none;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .22);
+      transition: transform .16s ease;
+    }
+    .switch:checked { background: #0684c6; }
+    .switch:checked::after { transform: translateX(17px); }
+    .switch:focus-visible { box-shadow: 0 0 0 3px rgba(6, 132, 198, .28); }
+    footer {
+      padding: 9px 15px 11px;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #7a8794;
+      background: #fbfcfd;
+      border-top: 1px solid #eef2f5;
+    }
+    footer.erro { color: #b42318; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span>Central do Recepcionista</div>
+    <span class="ver" id="ver"></span>
+  </header>
+  <main>
+    <label class="row" for="pref-central">
+      <span class="txt">
+        <b>Central de Impressões</b>
+        <small>Mostrar a aba no menu Atendimento</small>
+      </span>
+      <input type="checkbox" id="pref-central" class="switch">
+    </label>
+    <label class="row" for="pref-conferencia">
+      <span class="txt">
+        <b>Modo conferência</b>
+        <small>Mostrar a alavanca no topo do Mapa de UHs</small>
+      </span>
+      <input type="checkbox" id="pref-conferencia" class="switch">
+    </label>
+    <label class="row" for="pref-separar-grupo">
+      <span class="txt">
+        <b>Separação de grupo</b>
+        <small>Uma confirmação por UH em reservas com 2+ UHs</small>
+      </span>
+      <input type="checkbox" id="pref-separar-grupo" class="switch">
+    </label>
+  </main>
+  <footer id="status">As alterações são aplicadas na hora.</footer>
+  <script src="popup.js"></script>
+</body>
+</html>

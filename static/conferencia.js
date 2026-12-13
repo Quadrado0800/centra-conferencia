@@ -561,10 +561,5 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("btn-salvar").addEventListener("click", salvarConferencia);
 
-  document.getElementById("modal-recarregar").addEventListener("click", () => {
-    if (!UH_ABERTA || !UH_ABERTA.reserva_id) return;
-    _carregarExtrato(UH_ABERTA, { forcar: true });
-  });
-
   carregar();
 });
