@@ -546,6 +546,12 @@
       background:#fff;z-index:2}
     .header h2{margin:0;font-size:16px;color:#0684c6;flex:1 1 auto;min-width:0;
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .uh-destaque{grid-column:3;grid-row:1 / span 2;align-self:center;width:220px;
+      padding:8px 12px;border-radius:8px;background:#6f42c1;color:#fff;
+      display:flex;align-items:center;justify-content:center;gap:10px;line-height:1;
+      box-shadow:0 2px 8px rgba(111,66,193,.28)}
+    .uh-destaque-prefixo{font-size:14px;font-weight:700;letter-spacing:1.5px;opacity:.92}
+    .uh-destaque-num{font-size:34px;font-weight:800;letter-spacing:.5px}
     .close{border:0;background:transparent;font-size:24px;cursor:pointer;color:#868e96;line-height:1;flex:0 0 auto}
     /* Pesquisa por UH no modal de conferência. */
     .nav-search{position:relative;flex:0 0 auto}
@@ -558,8 +564,13 @@
     .nav-search-dd .opt{padding:6px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
     .nav-search-dd .opt:hover{background:#f1f5f9}
     @media (max-width:620px){.nav-search input{width:96px}}
-    .info{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;
-      padding:12px 18px;background:#f8f9fa;font-size:13px}
+    .info{display:grid;grid-template-columns:1fr 1fr auto;gap:10px 18px;
+      align-items:center;padding:12px 18px;background:#f8f9fa;font-size:13px}
+    @media (max-width:620px){
+      .info{grid-template-columns:1fr 1fr}
+      .uh-destaque{grid-column:1 / -1;grid-row:auto;justify-self:center;width:200px}
+      .uh-destaque-num{font-size:30px}
+    }
     .abas{display:flex;gap:4px;padding:8px 18px 0;border-bottom:1px solid #e9ecef}
     .aba{border:0;background:transparent;padding:8px 14px;font-size:13px;cursor:pointer;
       color:#868e96;border-bottom:2px solid transparent}
@@ -741,6 +752,10 @@
             <div><b>Saída:</b> ${info.saida || "—"}</div>
             <div><b>Ocupação:</b> ${ocupacaoHtml}</div>
             <div><b>Total de itens:</b> ${totalConferencia}</div>
+            <div class="uh-destaque" aria-label="Apartamento ${escaparHtml(info.numero)}">
+              <span class="uh-destaque-prefixo">UH</span>
+              <span class="uh-destaque-num">${escaparHtml(info.numero)}</span>
+            </div>
           </div>
           <div class="abas">
             <button class="aba ativa" data-aba="comandas">Comandas e extras (${listaItens.length})</button>
