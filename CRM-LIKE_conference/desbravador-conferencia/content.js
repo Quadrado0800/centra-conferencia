@@ -22,6 +22,8 @@
      de testes, onde chrome.runtime.getManifest não existe.
      ------------------------------------------------------------ */
   const NOVIDADES = [
+    "Conferência: o número da UH aparece em destaque roxo abaixo da pesquisa, com o botão “Extrato de conta” logo em seguida.",
+    "Lançamento de Comandas: a alavanca “Pesquisa aprimorada” mostra apenas contas de Hospedagem com número de UH, ocultando contas antigas sem UH.",
     "Ocupação: a janela de conferência agora mostra o tipo de faturamento da UH; Particular aparece destacado.",
     "Central de Impressões: cada reserva ganhou o link “Ver confirmação”, que abre a confirmação em uma nova guia.",
     "Relatório de check-ins em ordem crescente de UH.",
@@ -49,7 +51,7 @@
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.4.1";
+    return "2.4.2";
   }
 
   function urlNovidade(arquivo) {
@@ -546,12 +548,21 @@
       background:#fff;z-index:2}
     .header h2{margin:0;font-size:16px;color:#0684c6;flex:1 1 auto;min-width:0;
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .uh-destaque{grid-column:3;grid-row:1 / span 2;align-self:center;width:220px;
-      padding:8px 12px;border-radius:8px;background:#6f42c1;color:#fff;
+    .uh-destaque-col{grid-column:3;grid-row:1 / span 2;align-self:center;width:220px;
+      display:flex;flex-direction:column;gap:6px}
+    .uh-destaque{width:100%;padding:8px 12px;border-radius:8px;background:#6f42c1;color:#fff;
       display:flex;align-items:center;justify-content:center;gap:10px;line-height:1;
       box-shadow:0 2px 8px rgba(111,66,193,.28)}
     .uh-destaque-prefixo{font-size:14px;font-weight:700;letter-spacing:1.5px;opacity:.92}
     .uh-destaque-num{font-size:34px;font-weight:800;letter-spacing:.5px}
+    .uh-extrato-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:6px;
+      padding:8px 10px;border:0;border-radius:8px;background:#e96b6b;color:#fff;
+      font:600 13px/1.2 Roboto,"Open Sans",sans-serif;cursor:pointer;
+      box-shadow:0 2px 6px rgba(233,107,107,.25);transition:background .15s}
+    .uh-extrato-btn:hover{background:#d9534f}
+    .uh-extrato-btn:focus-visible{outline:2px solid rgba(233,107,107,.42);outline-offset:2px}
+    .uh-extrato-btn .fa{font-family:FontAwesome;font-size:16px;font-style:normal;line-height:1}
+    .uh-extrato-btn .fa::before{content:"M"}
     .close{border:0;background:transparent;font-size:24px;cursor:pointer;color:#868e96;line-height:1;flex:0 0 auto}
     /* Pesquisa por UH no modal de conferência. */
     .nav-search{position:relative;flex:0 0 auto}
@@ -568,7 +579,7 @@
       align-items:center;padding:12px 18px;background:#f8f9fa;font-size:13px}
     @media (max-width:620px){
       .info{grid-template-columns:1fr 1fr}
-      .uh-destaque{grid-column:1 / -1;grid-row:auto;justify-self:center;width:200px}
+      .uh-destaque-col{grid-column:1 / -1;grid-row:auto;justify-self:center;width:200px}
       .uh-destaque-num{font-size:30px}
     }
     .abas{display:flex;gap:4px;padding:8px 18px 0;border-bottom:1px solid #e9ecef}
@@ -752,9 +763,16 @@
             <div><b>Saída:</b> ${info.saida || "—"}</div>
             <div><b>Ocupação:</b> ${ocupacaoHtml}</div>
             <div><b>Total de itens:</b> ${totalConferencia}</div>
-            <div class="uh-destaque" aria-label="Apartamento ${escaparHtml(info.numero)}">
-              <span class="uh-destaque-prefixo">UH</span>
-              <span class="uh-destaque-num">${escaparHtml(info.numero)}</span>
+            <div class="uh-destaque-col">
+              <div class="uh-destaque" aria-label="Apartamento ${escaparHtml(info.numero)}">
+                <span class="uh-destaque-prefixo">UH</span>
+                <span class="uh-destaque-num">${escaparHtml(info.numero)}</span>
+              </div>
+              ${info.conta ? `
+              <button type="button" class="uh-extrato-btn" title="Abrir o extrato de conta da UH ${escaparHtml(info.numero)}">
+                <i class="ace-icon fa icon-extrato_de_conta" aria-hidden="true"></i>
+                <span>Extrato de conta</span>
+              </button>` : ""}
             </div>
           </div>
           <div class="abas">
@@ -964,6 +982,22 @@
 
     // ----- Handlers -----
     shadow.querySelector(".close").addEventListener("click", fechar);
+
+    // Abre o extrato de conta pela mesma ação do botão nativo do mapa.
+    const btnExtrato = shadow.querySelector(".uh-extrato-btn");
+    if (btnExtrato) {
+      btnExtrato.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        await fechar();
+        const btnNativo = uhEl.querySelector("[id^='btn-extratoConta-']");
+        if (btnNativo) {
+          btnNativo.click();
+        } else if (info.conta) {
+          location.hash = "#/extratoContaHospedagem/" + encodeURIComponent(info.conta);
+        }
+      });
+    }
     shadow.querySelector(".backdrop").addEventListener("click", e => {
       if (e.target.classList.contains("backdrop")) fechar();
     });
@@ -1311,6 +1345,9 @@
   }
   function estaNoMapa() {
     return (window.location.hash || "").includes("/mapaUh/");
+  }
+  function estaNoLancamento() {
+    return (window.location.hash || "").toLowerCase().startsWith("#/lancamento");
   }
   function contaAtualExtrato() {
     const m = (window.location.hash || "").match(/extratoContaHospedagem\/(\d+)/);
@@ -1809,6 +1846,78 @@
     atualizarBotaoToggle();
     atualizarVisibilidadeToggle();
     atualizarBotaoScan();
+  }
+
+  /* ------------------------------------------------------------
+     Pesquisa aprimorada no Lançamento de Comandas.
+     Quando ligada, o autocomplete de conta Hospedagem mostra apenas
+     contas de quartos reais ("UH/conta - titular"), escondendo contas
+     antigas/sem UH ("conta - titular").
+     ------------------------------------------------------------ */
+  let pesquisaAprimoradaAtiva = false;
+
+  function atualizarPesquisaAprimorada() {
+    document.documentElement.setAttribute(
+      "data-ext-pesquisa-aprimorada",
+      pesquisaAprimoradaAtiva ? "1" : "0"
+    );
+    const btn = document.getElementById("ext-pesquisa-toggle");
+    if (btn) {
+      if (pesquisaAprimoradaAtiva) {
+        btn.className = "btn btn-xs btn-white btn-info";
+        btn.title = "Pesquisa aprimorada ativa — mostrando apenas contas com UH";
+        btn.innerHTML = '<i class="ace-icon fa fa-toggle-on"></i><span>Pesquisa aprimorada</span>';
+      } else {
+        btn.className = "btn btn-xs btn-white";
+        btn.title = "Pesquisa aprimorada desativada — clique para ativar";
+        btn.innerHTML = '<i class="ace-icon fa fa-toggle-off grey"></i><span class="grey">Pesquisa aprimorada</span>';
+      }
+      btn.setAttribute("aria-pressed", pesquisaAprimoradaAtiva ? "true" : "false");
+    }
+    const hint = document.getElementById("ext-pesquisa-hint");
+    if (hint) {
+      hint.textContent = pesquisaAprimoradaAtiva
+        ? "Ativa: contas de Hospedagem com UH (apto/conta - titular); contas antigas sem UH ficam ocultas."
+        : "Mostra apenas contas de Hospedagem com número de UH.";
+    }
+  }
+
+  function alternarPesquisaAprimorada() {
+    pesquisaAprimoradaAtiva = !pesquisaAprimoradaAtiva;
+    atualizarPesquisaAprimorada();
+    const inp = document.getElementById("lancamento-hospedagem");
+    if (inp) {
+      try {
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      } catch (_) {}
+    }
+  }
+
+  function injetarPesquisaAprimorada() {
+    if (!estaNoLancamento()) {
+      document.documentElement.setAttribute("data-ext-pesquisa-aprimorada", "0");
+      const existente = document.getElementById("ext-pesquisa-bar");
+      if (existente) existente.remove();
+      return;
+    }
+
+    if (document.getElementById("ext-pesquisa-bar")) {
+      atualizarPesquisaAprimorada();
+      return;
+    }
+
+    const form = document.getElementById("lancamento-form");
+    if (!form) return;
+
+    const bar = document.createElement("div");
+    bar.id = "ext-pesquisa-bar";
+    bar.innerHTML = `
+      <button type="button" id="ext-pesquisa-toggle"></button>
+      <span id="ext-pesquisa-hint"></span>`;
+    form.insertBefore(bar, form.firstChild);
+    bar.querySelector("#ext-pesquisa-toggle")
+      .addEventListener("click", alternarPesquisaAprimorada);
+    atualizarPesquisaAprimorada();
   }
 
   /* ------------------------------------------------------------
@@ -3105,6 +3214,7 @@
     injetarToggleExtensao();
     injetarSidebar();
     injetarNavUH();
+    injetarPesquisaAprimorada();
     configurarSelecaoUH();
     carregarUHsStorage().then(atualizarNavUH);
     injetarToggleExtensao();
@@ -3120,6 +3230,7 @@
       injetarToggleExtensao();
       injetarSidebar();
       injetarNavUH();
+      injetarPesquisaAprimorada();
       injetarCheckboxesUH();
       atualizarNavUH();
       if ((window.location.hash || "").includes("/mapaUh/")) coletarUHs();
@@ -3138,6 +3249,7 @@
       injetarToggleExtensao();
       injetarSidebar();
       injetarNavUH();
+      injetarPesquisaAprimorada();
       injetarCheckboxesUH();
       atualizarNavUH();
       if ((window.location.hash || "").includes("/mapaUh/")) {
@@ -3147,7 +3259,8 @@
 
     // retries iniciais (o SPA pode renderizar depois do content script)
     [600, 1500, 3000].forEach(t => setTimeout(() => {
-      injetarToggleExtensao(); injetarSidebar(); injetarNavUH(); coletarUHs(); injetarCheckboxesUH(); atualizarNavUH();
+      injetarToggleExtensao(); injetarSidebar(); injetarNavUH(); injetarPesquisaAprimorada();
+      coletarUHs(); injetarCheckboxesUH(); atualizarNavUH();
     }, t));
 
     // sessão para o app.py local: ao abrir a página e depois a cada 10 min

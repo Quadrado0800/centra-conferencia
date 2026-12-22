@@ -49,13 +49,13 @@ extensão, ou seja, é a versão da **release** inteira.
 - **Minor (`2.5.0`)** — conjunto maior de funcionalidades.
 - **Major (`3.0.0`)** — mudança incompatível, inclusive troca do ID/chave da extensão.
 
-**Nunca diminua a versão.** Como `2.4.0` já foi publicado, a próxima release é
-`2.4.1` (ou superior). `2.3.x` seria menor que a versão instalada e não
+**Nunca diminua a versão.** Como `2.4.1` já foi publicado, a próxima release é
+`2.4.2` (ou superior). `2.4.0` seria menor que a versão instalada e não
 atualizaria nenhuma máquina.
 
 Não existe release "só do app" sem subir a versão: a versão da release é a
 mesma do manifest e é o que o updater compara. Mesmo que mexa apenas em
-`app.py`, `launcher.py` ou no `.iss`, suba o patch (`2.4.1`, `2.4.2`, ...)
+`app.py`, `launcher.py` ou no `.iss`, suba o patch (`2.4.2`, `2.4.3`, ...)
 para a atualização ser entregue. Separar a versão do app da versão da extensão
 é uma correção planejada na auditoria (P0-14).
 
@@ -116,8 +116,8 @@ Suba a versão em `CRM-LIKE_conference/desbravador-conferencia/manifest.json`,
 gere um commit e publique uma tag correspondente:
 
 ```powershell
-git tag v2.4.1
-git push origin v2.4.1
+git tag v2.4.2
+git push origin v2.4.2
 ```
 
 O workflow `.github/workflows/release.yml` compila o instalador em Windows,

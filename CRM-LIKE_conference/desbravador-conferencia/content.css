@@ -629,3 +629,26 @@
 #ext-falha-mapa button.prim:hover { background: #5a35a0; }
 #ext-falha-mapa button.sec { background: #f8f9fa; color: #495057; border: 1px solid #ced4da; }
 #ext-falha-mapa button.sec:hover { background: #e9ecef; }
+/* Pesquisa aprimorada no Lançamento de Comandas */
+#ext-pesquisa-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: #f5f7fa;
+  border: 1px solid #e3e8ee;
+  border-radius: 6px;
+}
+#ext-pesquisa-bar .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+#ext-pesquisa-hint {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #6c7a87;
+}

@@ -526,4 +526,97 @@
       window.location.hash = "#/extratoContaHospedagem/" + d.conta;
     }
   });
+
+  /* ============================================================
+     4. Pesquisa aprimorada no Lançamento de Comandas
+
+     No autocomplete de conta de Hospedagem, mantém apenas as contas
+     de quartos reais, cujo label segue "UH/conta - titular". Contas
+     antigas/sem UH ("conta - titular") ficam de fora quando a alavanca
+     está ligada. O estado vem do content script pelo atributo
+     data-ext-pesquisa-aprimorada no <html>.
+     ============================================================ */
+  (function instalarFiltroPesquisaAprimorada() {
+    if (window.__extPesquisaAprimoradaHook) return;
+    window.__extPesquisaAprimoradaHook = true;
+
+    const CONTA_COM_UH = /^\s*[0-9A-Za-z]{1,6}\s*\/\s*\d+\s*[-–]/;
+
+    function filtrar(itens) {
+      if (!Array.isArray(itens)) return itens;
+      return itens.filter((item) => {
+        const label = String((item && (item.label || item.value)) || "");
+        return CONTA_COM_UH.test(label);
+      });
+    }
+
+    function ativoPara(elemento) {
+      if (!elemento || elemento.id !== "lancamento-hospedagem") return false;
+      if (document.documentElement.getAttribute("data-ext-pesquisa-aprimorada") !== "1") return false;
+      const tipo = document.getElementById("lancamento-tipoLancamento");
+      return !tipo || String(tipo.value || "").toUpperCase() === "HOSPEDAGEM";
+    }
+
+    function instalar() {
+      const jq = window.jQuery || window.$;
+      const proto = jq && jq.ui && jq.ui.autocomplete && jq.ui.autocomplete.prototype;
+      if (!proto || proto.__extFiltroPesquisa) return !!proto;
+
+      // jQuery UI 1.11 chama __response(content) quando a fonte devolve os
+      // itens; versões antigas usam _response. Envolve o que existir.
+      const metodos = ["__response", "_response"].filter(
+        (nome) => typeof proto[nome] === "function"
+      );
+      if (!metodos.length) return false;
+
+      metodos.forEach((nome) => {
+        const original = proto[nome];
+        proto[nome] = function (content) {
+          try {
+            if (ativoPara(this && this.element && this.element[0])) {
+              content = filtrar(content);
+              arguments[0] = content;
+            }
+          } catch (_) {}
+          return original.apply(this, arguments);
+        };
+      });
+      proto.__extFiltroPesquisa = true;
+      console.log("[CONF/main] filtro de pesquisa aprimorada instalado:", metodos.join(", "));
+      return true;
+    }
+
+    // Ao ligar/desligar a alavanca com a lista já aberta, refaz a busca para
+    // aplicar (ou remover) o filtro sem precisar digitar de novo.
+    function atualizarBuscaAberta() {
+      const input = document.getElementById("lancamento-hospedagem");
+      if (!input || !input.value) return;
+      const jq = window.jQuery || window.$;
+      if (!jq) return;
+      const aberta = [...document.querySelectorAll("ul.ui-autocomplete")].some(
+        (u) => u.offsetParent !== null && getComputedStyle(u).display !== "none"
+      );
+      if (!aberta && document.activeElement !== input) return;
+      const inst = jq(input).data("ui-autocomplete") || jq(input).data("autocomplete");
+      if (inst && typeof inst.search === "function") {
+        try {
+          inst.search(input.value);
+        } catch (_) {}
+      }
+    }
+
+    const raiz = document.documentElement;
+    new MutationObserver((mutacoes) => {
+      for (const m of mutacoes) {
+        if (m.attributeName !== "data-ext-pesquisa-aprimorada") continue;
+        if (document.getElementById("lancamento-hospedagem")) atualizarBuscaAberta();
+      }
+    }).observe(raiz, { attributes: true, attributeFilter: ["data-ext-pesquisa-aprimorada"] });
+
+    if (instalar()) return;
+    let tentativas = 0;
+    const timer = setInterval(() => {
+      if (instalar() || ++tentativas >= 120) clearInterval(timer);
+    }, 250);
+  })();
 })();
