@@ -23,7 +23,7 @@
      ------------------------------------------------------------ */
   const NOVIDADES = [
     "Conferência: o número da UH aparece em destaque roxo abaixo da pesquisa, com o botão “Extrato de conta” logo em seguida.",
-    "Lançamento de Comandas: a alavanca “Pesquisa aprimorada” mostra apenas contas de Hospedagem com número de UH, ocultando contas antigas sem UH.",
+    "Lançamento de Comandas: a alavanca “Pesquisa aprimorada” mostra apenas contas de Hospedagem com número de UH, ocultando contas antigas sem UH e ordenando os resultados pelo número da UH.",
     "Ocupação: a janela de conferência agora mostra o tipo de faturamento da UH; Particular aparece destacado.",
     "Central de Impressões: cada reserva ganhou o link “Ver confirmação”, que abre a confirmação em uma nova guia.",
     "Relatório de check-ins em ordem crescente de UH.",
@@ -51,7 +51,7 @@
       const m = chrome.runtime.getManifest && chrome.runtime.getManifest();
       if (m && m.version) return m.version;
     } catch (_) {}
-    return "2.4.2";
+    return "2.4.3";
   }
 
   function urlNovidade(arquivo) {
@@ -1877,7 +1877,7 @@
     const hint = document.getElementById("ext-pesquisa-hint");
     if (hint) {
       hint.textContent = pesquisaAprimoradaAtiva
-        ? "Ativa: contas de Hospedagem com UH (apto/conta - titular); contas antigas sem UH ficam ocultas."
+        ? "Ativa: contas de Hospedagem com UH (apto/conta - titular), ordenadas pelo número da UH; contas antigas sem UH ficam ocultas."
         : "Mostra apenas contas de Hospedagem com número de UH.";
     }
   }

@@ -540,14 +540,27 @@
     if (window.__extPesquisaAprimoradaHook) return;
     window.__extPesquisaAprimoradaHook = true;
 
-    const CONTA_COM_UH = /^\s*[0-9A-Za-z]{1,6}\s*\/\s*\d+\s*[-–]/;
+    const CONTA_COM_UH = /^\s*([0-9A-Za-z]{1,6})\s*\/\s*\d+\s*[-–]/;
+
+    function uhDoItem(item) {
+      const label = String((item && (item.label || item.value)) || "");
+      const m = CONTA_COM_UH.exec(label);
+      return m ? m[1] : null;
+    }
 
     function filtrar(itens) {
       if (!Array.isArray(itens)) return itens;
-      return itens.filter((item) => {
-        const label = String((item && (item.label || item.value)) || "");
-        return CONTA_COM_UH.test(label);
-      });
+      return itens
+        .map((item, indice) => ({ item, indice, uh: uhDoItem(item) }))
+        .filter((x) => x.uh !== null)
+        .sort((a, b) => {
+          const cmp = a.uh.localeCompare(b.uh, "pt-BR", {
+            numeric: true,
+            sensitivity: "base",
+          });
+          return cmp || a.indice - b.indice;
+        })
+        .map((x) => x.item);
     }
 
     function ativoPara(elemento) {
